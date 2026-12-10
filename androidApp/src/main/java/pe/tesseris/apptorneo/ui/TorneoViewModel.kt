@@ -23,7 +23,7 @@ import pe.tesseris.apptorneo.data.SessionStore
 import pe.tesseris.apptorneo.data.TournamentPublic
 
 enum class Dest {
-    Welcome, OrgLogin, JudgeJoin, Home, Create, Detail, Bracket, Battle, JudgeGroups, Judge
+    Welcome, OrgLogin, JudgeJoin, OrgHub, Create, Tournaments, Home, Inscriptions, Bracket, Battle, JudgeGroups, Judge
 }
 
 data class UiState(
@@ -37,6 +37,7 @@ data class UiState(
     val participants: List<Participant> = emptyList(),
     val bracket: BracketView? = null,
     val battle: BattleView? = null,
+    val selectedPhaseId: String? = null,
     val demoOtp: String? = null,
     val baseUrl: String,
 )
@@ -51,7 +52,7 @@ class TorneoViewModel(
     private var listeningId: String? = null
 
     init {
-        if (session.token != null) refreshMe()
+        // La entrada siempre es Organizador / Juez. El token del organizador se reusa al tocar Organizador.
     }
 
     fun setBaseUrl(url: String) {
@@ -63,8 +64,12 @@ class TorneoViewModel(
 
     fun logout() {
         ws?.cancel(); ws = null
-        session.clear()
-        _state.value = UiState(baseUrl = session.baseUrl)
+        session.backToWelcome()
+        _state.value = UiState(baseUrl = session.baseUrl, dest = Dest.Welcome)
+    }
+
+    fun enterOrganizer() {
+        if (session.useOrganizer()) loadOrgHub() else go(Dest.OrgLogin)
     }
 
     fun go(dest: Dest) = _state.update { it.copy(dest = dest) }
@@ -89,16 +94,16 @@ class TorneoViewModel(
         if (me.role == "JUEZ") {
             enterJudge(me)
         } else {
-            val list = api.tournaments()
-            _state.update {
-                it.copy(
-                    me = me,
-                    dest = if (list.isEmpty()) Dest.Create else Dest.Home,
-                    tournaments = list,
-                )
-            }
+            showOrgHub(me)
         }
     }
+
+    private suspend fun showOrgHub(me: MeOut? = null) {
+        val who = me ?: api.me()
+        _state.update { it.copy(me = who, dest = Dest.OrgHub, tournament = null, bracket = null, battle = null) }
+    }
+
+    fun loadOrgHub() = run { showOrgHub(null) }
 
     private suspend fun enterJudge(me: MeOut) {
         val tid = me.tournament?.id
@@ -123,31 +128,47 @@ class TorneoViewModel(
 
     fun verifyOtp(phone: String, otp: String) = run {
         val auth = api.verifyOtp(phone, otp)
-        session.saveAuth(auth.token, auth.role)
-        refreshMe()
+        session.saveOrganizer(auth.token)
+        showOrgHub(api.me())
     }
 
     fun joinJudge(phone: String, pin: String, alias: String) = run {
         val auth = api.join(phone, pin, alias)
-        session.saveAuth(auth.token, auth.role)
+        session.saveJudge(auth.token)
         refreshMe()
     }
 
     fun create(body: CreateTournamentIn) = run {
         val t = api.create(body)
-        _state.update { it.copy(tournament = t, participants = emptyList(), dest = Dest.Detail) }
+        _state.update { it.copy(tournament = t, participants = emptyList(), dest = Dest.Home, bracket = null) }
+        listen(t.id)
+    }
+
+    fun loadTournaments() = run {
+        val list = api.tournaments()
+        _state.update { it.copy(tournaments = list, dest = Dest.Tournaments, me = it.me ?: api.me()) }
     }
 
     fun seedDemo() = run {
         api.seedDemo()
         val list = api.tournaments()
-        _state.update { it.copy(tournaments = list, notice = "Torneo de ejemplo listo en Callao.", dest = Dest.Home) }
+        _state.update { it.copy(tournaments = list, notice = "Torneo de ejemplo listo en Callao.", dest = Dest.Tournaments) }
     }
 
     fun openTournament(id: String) = run {
         val t = api.tournament(id)
         val ps = api.participants(id)
-        _state.update { it.copy(tournament = t, participants = ps, dest = Dest.Detail) }
+        val br = runCatching { api.bracket(id) }.getOrNull()
+        _state.update { it.copy(tournament = t, participants = ps, bracket = br, dest = Dest.Home, selectedPhaseId = null) }
+        listen(id)
+    }
+
+    fun openInscriptions() = _state.update { it.copy(dest = Dest.Inscriptions) }
+
+    fun openPhase(phaseId: String) = run {
+        val id = _state.value.tournament!!.id
+        val br = api.bracket(id)
+        _state.update { it.copy(bracket = br, tournament = br.tournament, selectedPhaseId = phaseId, dest = Dest.Bracket) }
         listen(id)
     }
 
@@ -184,7 +205,7 @@ class TorneoViewModel(
     fun closeInscription() = run {
         val id = _state.value.tournament!!.id
         val br = api.closeInscription(id)
-        _state.update { it.copy(bracket = br, tournament = br.tournament, dest = Dest.Bracket) }
+        _state.update { it.copy(bracket = br, tournament = br.tournament, dest = Dest.Home) }
         listen(id)
     }
 
@@ -201,7 +222,11 @@ class TorneoViewModel(
 
     fun loadBracket(id: String = _state.value.tournament!!.id) = run {
         val br = api.bracket(id)
-        val dest = if (_state.value.me?.role == "JUEZ") Dest.JudgeGroups else Dest.Bracket
+        val dest = when {
+            _state.value.me?.role == "JUEZ" -> Dest.JudgeGroups
+            _state.value.dest == Dest.Battle || _state.value.dest == Dest.Bracket -> Dest.Bracket
+            else -> Dest.Home
+        }
         _state.update { it.copy(bracket = br, tournament = br.tournament, dest = dest) }
         listen(id)
     }

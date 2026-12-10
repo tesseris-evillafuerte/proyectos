@@ -8,6 +8,18 @@ enum class ScoringMode { NUMERICO, GANADOR_DIRECTO }
 
 enum class FilterAdvanceMode { PUNTAJE, DECISION_POR_FILTRO }
 
+enum class SelectionType { PUNTAJE, SELECCION_DIRECTA }
+
+@Serializable
+data class PhaseConfig(
+    val type: PhaseType,
+    val enabled: Boolean = true,
+    val groupSize: Int = 2,
+    val advanceCount: Int = 1,
+    val replicaCount: Int = 3,
+    val selectionType: SelectionType = SelectionType.PUNTAJE,
+)
+
 enum class TournamentStatus {
     BORRADOR,
     INSCRIPCION,
@@ -81,6 +93,7 @@ data class Tournament(
     val filterGroupSize: Int = 2,
     val filterAdvanceMode: FilterAdvanceMode = FilterAdvanceMode.PUNTAJE,
     val filterPassCount: Int = 1,
+    val phasesConfig: List<PhaseConfig> = emptyList(),
     val createdAt: Long,
     val updatedAt: Long,
 )
@@ -103,6 +116,10 @@ data class Phase(
     val type: PhaseType,
     val order: Int,
     val bracketSize: Int,
+    val groupSize: Int = 2,
+    val advanceCount: Int = 1,
+    val replicaCount: Int = 3,
+    val selectionType: SelectionType = SelectionType.PUNTAJE,
 )
 
 @Serializable
@@ -202,17 +219,18 @@ data class JoinIn(val organizerPhone: String, val pin: String, val alias: String
 @Serializable
 data class CreateTournamentIn(
     val name: String,
-    val venue: String,
-    val dateIso: String,
-    val scoringMode: ScoringMode,
-    val replicaCount: Int,
+    val venue: String = "Por definir",
+    val dateIso: String = "",
+    val scoringMode: ScoringMode = ScoringMode.GANADOR_DIRECTO,
+    val replicaCount: Int = 3,
     val judgeCount: Int = 3,
-    val initialPhase: PhaseType,
-    val bracketSize: Int,
+    val initialPhase: PhaseType = PhaseType.FILTROS,
+    val bracketSize: Int = 16,
     val pin: String? = null,
     val filterGroupSize: Int = 2,
     val filterAdvanceMode: FilterAdvanceMode = FilterAdvanceMode.PUNTAJE,
     val filterPassCount: Int = 1,
+    val phases: List<PhaseConfig> = emptyList(),
 )
 
 @Serializable
@@ -228,6 +246,7 @@ data class PatchTournamentIn(
     val filterGroupSize: Int? = null,
     val filterAdvanceMode: FilterAdvanceMode? = null,
     val filterPassCount: Int? = null,
+    val phases: List<PhaseConfig>? = null,
 )
 
 @Serializable
@@ -297,6 +316,8 @@ data class BattleView(
     val replicaCount: Int,
     val scoringMode: ScoringMode,
     val tournamentStatus: TournamentStatus,
+    val selectionType: SelectionType? = null,
+    val advanceCount: Int = 1,
 )
 
 @Serializable
@@ -325,6 +346,7 @@ data class TournamentPublic(
     val filterGroupSize: Int = 2,
     val filterAdvanceMode: FilterAdvanceMode = FilterAdvanceMode.PUNTAJE,
     val filterPassCount: Int = 1,
+    val phasesConfig: List<PhaseConfig> = emptyList(),
     val pinDemo: String? = null,
     val participantCount: Int = 0,
     val judgeConnected: Int = 0,
@@ -378,6 +400,7 @@ fun Tournament.toPublic(participantCount: Int, judgeConnected: Int, includePin: 
         filterGroupSize = filterGroupSize,
         filterAdvanceMode = filterAdvanceMode,
         filterPassCount = filterPassCount,
+        phasesConfig = phasesConfig,
         pinDemo = if (includePin) pinPlainDemo else null,
         participantCount = participantCount,
         judgeConnected = judgeConnected,

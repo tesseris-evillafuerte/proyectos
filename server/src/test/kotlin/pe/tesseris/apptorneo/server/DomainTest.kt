@@ -39,7 +39,7 @@ class PhonesTest {
 
 class BracketTest {
     @Test
-    fun treceEnOctavosDaTresByes() {
+    fun treceEnOctavosDaGruposDeDos() {
         val players = (1..13).map {
             Participant("p$it", "tn", "MC $it", createdAt = 0)
         }
@@ -47,18 +47,19 @@ class BracketTest {
         val first = g.phases.first()
         val firstBattles = g.battles.filter { it.phaseId == first.id }
         val byes = firstBattles.count { it.decisionType?.name == "WALKOVER" }
-        assertEquals(3, byes)
-        assertEquals(8, firstBattles.size)
+        assertEquals(1, byes)
+        assertEquals(7, firstBattles.size)
+        assertTrue(firstBattles.all { it.isFilterGroup })
     }
 
     @Test
-    fun cuartosConOchoArmaCuatroBatallas() {
+    fun cuartosConOchoArmaCuatroGrupos() {
         val players = (1..8).map { Participant("p$it", "tn", "MC $it", createdAt = 0) }
         val g = BracketEngine.generate("tn", PhaseType.CUARTOS, 8, players, Random(2), now = 1)
         assertEquals(listOf(PhaseType.CUARTOS, PhaseType.SEMIS, PhaseType.FINAL), g.phases.map { it.type })
         val cuartos = g.battles.filter { it.phaseId == g.phases[0].id }
         assertEquals(4, cuartos.size)
-        assertTrue(cuartos.all { it.mcAId != null && it.mcBId != null })
+        assertTrue(cuartos.all { it.mcIds.size == 2 })
         assertTrue(cuartos.none { it.decisionType != null })
     }
 
@@ -77,6 +78,21 @@ class BracketTest {
         val chunks = FilterEngine.chunkGroups((1..7).map { "p$it" }, 3)
         assertEquals(3, chunks.size)
         assertEquals(1, chunks.last().size)
+    }
+
+    @Test
+    fun filtrosDeCuatroPasanDos() {
+        val players = (1..8).map { Participant("p$it", "tn", "MC $it", createdAt = 0) }
+        val configs = listOf(
+            pe.tesseris.apptorneo.server.models.PhaseConfig(PhaseType.FILTROS, true, 4, 2, 1, pe.tesseris.apptorneo.server.models.SelectionType.PUNTAJE),
+            pe.tesseris.apptorneo.server.models.PhaseConfig(PhaseType.CUARTOS, true, 2, 1, 1, pe.tesseris.apptorneo.server.models.SelectionType.SELECCION_DIRECTA),
+        )
+        val g = BracketEngine.generate("tn", configs, players, Random(4), now = 1)
+        val grupos = g.battles.filter { it.phaseId == g.phases.first().id }
+        assertEquals(2, grupos.size)
+        assertTrue(grupos.all { it.mcIds.size == 4 })
+        assertEquals(4, g.phases.first().groupSize)
+        assertEquals(2, g.phases.first().advanceCount)
     }
 }
 
@@ -167,6 +183,8 @@ class FlowTest {
                 CreateTournamentIn("x", "y", "2026-01-01", ScoringMode.NUMERICO, 2, 3, PhaseType.FINAL, 8),
             )
         }
+        val list = svc.listTournaments(svc.session(auth.token))
+        assertEquals(listOf("Otro", "Punto Final"), list.map { it.name })
     }
 
     @Test
@@ -228,7 +246,7 @@ class FlowTest {
         val t = svc.createTournament(
             s,
             CreateTournamentIn(
-                "Filtros puntaje", "Callao", "2026-12-20", ScoringMode.NUMERICO, 2, 1,
+                "Filtros puntaje", "Callao", "2026-12-20",                 ScoringMode.NUMERICO, 1, 1,
                 PhaseType.FILTROS, 8,
                 filterGroupSize = 2,
                 filterAdvanceMode = FilterAdvanceMode.PUNTAJE,
@@ -255,8 +273,8 @@ class FlowTest {
         }
         val br = svc.bracket(s, t.id)
         assertTrue(br.filterRanking.any { it.advances })
-        val next = br.battles.filter { !it.isFilterGroup && it.phase.type.name != "FILTROS" }
-        assertTrue(next.any { it.mcA != null || it.mcB != null })
+        val next = br.battles.filter { it.phase.type.name != "FILTROS" }
+        assertTrue(next.any { it.mcs.size >= 2 })
     }
 
     @Test
@@ -267,7 +285,7 @@ class FlowTest {
         val t = svc.createTournament(
             s,
             CreateTournamentIn(
-                "Filtros decision", "Callao", "2026-12-20", ScoringMode.GANADOR_DIRECTO, 2, 1,
+                "Filtros decision", "Callao", "2026-12-20",                 ScoringMode.GANADOR_DIRECTO, 1, 1,
                 PhaseType.FILTROS, 8,
                 filterGroupSize = 3,
                 filterAdvanceMode = FilterAdvanceMode.DECISION_POR_FILTRO,
@@ -291,8 +309,8 @@ class FlowTest {
             assertEquals(listOf(pass), closed.battle.passedIds)
         }
         val br = svc.bracket(s, t.id)
-        val live = br.battles.filter { !it.isFilterGroup && it.mcs.size == 2 && it.battle.status.name == "PENDIENTE" }
-        assertTrue(live.isNotEmpty(), "Los que pasan del filtro deben verse en una batalla de llave, no en un bye cerrado")
+        val live = br.battles.filter { it.phase.type.name != "FILTROS" && it.mcs.size == 2 && it.battle.status.name == "PENDIENTE" }
+        assertTrue(live.isNotEmpty(), "Los que pasan del filtro deben verse en la siguiente fase")
     }
 }
 

@@ -1,6 +1,12 @@
 package pe.tesseris.apptorneo.server.logic
 
+import pe.tesseris.apptorneo.server.models.CreateTournamentIn
+import pe.tesseris.apptorneo.server.models.FilterAdvanceMode
+import pe.tesseris.apptorneo.server.models.PhaseConfig
 import pe.tesseris.apptorneo.server.models.PhaseType
+import pe.tesseris.apptorneo.server.models.ScoringMode
+import pe.tesseris.apptorneo.server.models.SelectionType
+import pe.tesseris.apptorneo.server.models.Tournament
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.math.abs
@@ -103,6 +109,65 @@ object Phases {
         PhaseType.CUARTOS -> "Cuartos"
         PhaseType.SEMIS -> "Semis"
         PhaseType.FINAL -> "Final"
+    }
+}
+
+object PhaseConfigs {
+    fun defaults(): List<PhaseConfig> = listOf(
+        PhaseConfig(PhaseType.FILTROS, true, 4, 2, 3, SelectionType.PUNTAJE),
+        PhaseConfig(PhaseType.OCTAVOS, true, 3, 1, 3, SelectionType.SELECCION_DIRECTA),
+        PhaseConfig(PhaseType.CUARTOS, true, 2, 1, 3, SelectionType.SELECCION_DIRECTA),
+        PhaseConfig(PhaseType.SEMIS, true, 2, 1, 3, SelectionType.SELECCION_DIRECTA),
+        PhaseConfig(PhaseType.FINAL, true, 2, 1, 3, SelectionType.SELECCION_DIRECTA),
+    )
+
+    fun fromLegacy(
+        initial: PhaseType,
+        bracketSize: Int,
+        filterGroupSize: Int,
+        filterAdvanceMode: FilterAdvanceMode,
+        filterPassCount: Int,
+        replicaCount: Int,
+        scoringMode: ScoringMode,
+    ): List<PhaseConfig> {
+        val later = if (scoringMode == ScoringMode.NUMERICO) SelectionType.PUNTAJE else SelectionType.SELECCION_DIRECTA
+        val filter = if (filterAdvanceMode == FilterAdvanceMode.PUNTAJE) SelectionType.PUNTAJE else SelectionType.SELECCION_DIRECTA
+        return Phases.sequence(initial, bracketSize).map { type ->
+            if (type == PhaseType.FILTROS) {
+                PhaseConfig(type, true, filterGroupSize, filterPassCount, replicaCount, filter)
+            } else {
+                PhaseConfig(type, true, 2, 1, replicaCount, later)
+            }
+        }
+    }
+
+    fun resolve(body: CreateTournamentIn): List<PhaseConfig> {
+        val enabled = body.phases.filter { it.enabled }
+        if (enabled.isNotEmpty()) return enabled
+        return fromLegacy(
+            body.initialPhase, body.bracketSize, body.filterGroupSize,
+            body.filterAdvanceMode, body.filterPassCount, body.replicaCount, body.scoringMode,
+        )
+    }
+
+    fun resolve(t: Tournament): List<PhaseConfig> {
+        val enabled = t.phasesConfig.filter { it.enabled }
+        if (enabled.isNotEmpty()) return enabled
+        return fromLegacy(
+            t.initialPhase, t.bracketSize, t.filterGroupSize,
+            t.filterAdvanceMode, t.filterPassCount, t.replicaCount, t.scoringMode,
+        )
+    }
+
+    fun toFilterMode(sel: SelectionType): FilterAdvanceMode =
+        if (sel == SelectionType.PUNTAJE) FilterAdvanceMode.PUNTAJE else FilterAdvanceMode.DECISION_POR_FILTRO
+
+    fun toScoring(sel: SelectionType): ScoringMode =
+        if (sel == SelectionType.PUNTAJE) ScoringMode.NUMERICO else ScoringMode.GANADOR_DIRECTO
+
+    fun snapshotLegacy(configs: List<PhaseConfig>): Triple<PhaseType, ScoringMode, Int> {
+        val first = configs.first()
+        return Triple(first.type, toScoring(first.selectionType), first.replicaCount)
     }
 }
 

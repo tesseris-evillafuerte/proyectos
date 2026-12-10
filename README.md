@@ -12,10 +12,7 @@ Este repo **no pide un proyecto Firebase** para el demo: el servidor Ktor en el 
 | Juez | Entra con número + PIN. En llave: puntúa réplica a réplica (números 0–10 **o** ganador directo). En filtros: puntaje por MC **o** marca quién pasa del grupo. En la **última réplica no hay “réplica extra”** |
 | Público | Fuera del MVP |
 
-El organizador arma cada torneo: modo de puntaje (`NUMERICO` o `GANADOR_DIRECTO`), réplicas, jueces, fase inicial, tamaño de llave. Si hay **filtros**, también elige **MCs por grupo** (2, 3, 4, …) y **cómo se avanza**:
-
-- **Puntaje:** los jueces puntúan a todos del grupo; cuando **terminan todos** los grupos, se arma un ranking y clasifican los mejores.
-- **Decisión por filtro:** en **cada grupo** los jueces marcan quién pasa (no hay ranking global).
+El organizador se registra **una vez**. Después, Organizador abre **Crear torneo** o **Torneos** (sin OTP otra vez). Cada torneo se arma **por fase**: nombre, qué fases incluir (filtros, octavos, cuartos, semis, final) y, en cada una, tamaño de grupo, cuántos pasan, réplicas y selección (**puntaje** o **selección directa**). Ejemplos: filtros 4 pasan 2; octavos 3 pasa 1; cuartos 2 pasa 1. En **Torneos**, el más reciente va primero y cada fila tiene **Entrar**. Adentro: **Inscripciones** y la lista de fases. Entrar a una fase muestra los grupos sorteados según esa config.
 
 ## Cómo correr el servidor (nube del demo)
 
@@ -55,14 +52,13 @@ O abre el módulo `androidApp` en Android Studio.
 
 1. `./gradlew :server:run`
 2. Abre `http://localhost:8080`
-3. Primera pantalla: solo **Organizador** o **Juez** (sin formularios).
-4. Organizador: celular `999111222`, pide código, entra. Configura el torneo (fases, réplicas, grupos, Puntaje vs Decisión).
-5. Publica. En mesa: nombre artístico, celular opcional, **foto opcional**. El cobro sigue fuera de la app.
-6. Otra pestaña: **Juez**, mismo celular, PIN, alias. Ves la **lista de grupos**, no una espera vacía.
-7. Organizador cierra inscripción → arranca → abre un grupo. El juez puntúa o marca quién pasa.
-   - **Puntaje:** ranking cuando terminan **todos** los grupos.
-   - **Decisión por filtro:** quién pasa se decide **en ese grupo**.
-8. En la llave, réplica a réplica. En la última no hay “réplica extra”.
+3. Primera pantalla: solo **Organizador** o **Juez**.
+4. Organizador (primera vez): celular `999111222`, pide código, entra. La siguiente vez **no pide login**.
+5. **Crear torneo** o **Torneos**. Al crear: nombre + fases (grupo, cuántos pasan, réplicas, puntaje o selección directa).
+6. **Torneos**: el más reciente primero, botón **Entrar**. Adentro: **Inscripciones** y las fases.
+7. Publica. En Inscripciones: **Agregar** / **Eliminar**, foto opcional. Cierra inscripción (sortea grupos) y arranca.
+8. Otra pestaña: **Juez**, mismo celular, PIN, alias. Ves la **lista de grupos** de la fase en juego.
+9. En cada grupo, puntaje o selección directa según la fase. En la última réplica no hay “réplica extra”.
 
 ## Tests del dominio (llave, PIN, última réplica, empate)
 

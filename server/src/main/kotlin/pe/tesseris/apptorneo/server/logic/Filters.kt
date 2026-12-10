@@ -1,11 +1,12 @@
 package pe.tesseris.apptorneo.server.logic
 
 import pe.tesseris.apptorneo.server.models.Battle
-import pe.tesseris.apptorneo.server.models.FilterAdvanceMode
+import pe.tesseris.apptorneo.server.models.DirectVote
 import pe.tesseris.apptorneo.server.models.FilterRankRow
 import pe.tesseris.apptorneo.server.models.Participant
+import pe.tesseris.apptorneo.server.models.Phase
 import pe.tesseris.apptorneo.server.models.Score
-import pe.tesseris.apptorneo.server.models.Tournament
+import pe.tesseris.apptorneo.server.models.SelectionType
 import pe.tesseris.apptorneo.server.models.memberIds
 
 data class FilterGroupOutcome(
@@ -19,26 +20,31 @@ object FilterEngine {
     fun chunkGroups(playerIds: List<String>, groupSize: Int): List<List<String>> {
         val size = groupSize.coerceAtLeast(2)
         if (playerIds.isEmpty()) return emptyList()
-        val groups = playerIds.chunked(size).toMutableList()
-        val last = groups.last()
-        if (last.size == 1 && groups.size > 1) {
-            // Un solo resto: bye (grupo de 1). Se deja así; el motor lo marca pase directo.
-            return groups
-        }
-        return groups
+        return playerIds.chunked(size)
+    }
+
+    fun passTarget(phase: Phase, memberCount: Int): Int {
+        if (memberCount <= 1) return memberCount
+        return phase.advanceCount.coerceIn(1, memberCount - 1)
     }
 
     fun validateFilterVote(
-        tournament: Tournament,
+        phase: Phase,
         battle: Battle,
         scoresByMc: Map<String, Double>,
         passIds: List<String>,
+        replicaN: Int,
+        vote: DirectVote? = null,
     ) {
         val members = battle.memberIds()
-        when (tournament.filterAdvanceMode) {
-            FilterAdvanceMode.PUNTAJE -> {
+        if (replicaN !in 1..phase.replicaCount) {
+            throw ApiException(400, "Réplica fuera de rango (1..${phase.replicaCount}).", "bad_replica")
+        }
+        val last = replicaN == phase.replicaCount
+        when (phase.selectionType) {
+            SelectionType.PUNTAJE -> {
                 if (passIds.isNotEmpty()) {
-                    throw ApiException(400, "En filtros por puntaje no se elige quién pasa: se puntúa a todos.", "wrong_filter")
+                    throw ApiException(400, "En puntaje no se elige quién pasa: se puntúa a todos.", "wrong_filter")
                 }
                 if (members.any { it !in scoresByMc }) {
                     throw ApiException(400, "Puntúa a todos los MCs del grupo (0 a 10).", "need_scores")
@@ -47,8 +53,17 @@ object FilterEngine {
                     throw ApiException(400, "El puntaje va de 0 a 10.", "bad_score")
                 }
             }
-            FilterAdvanceMode.DECISION_POR_FILTRO -> {
-                val n = tournament.filterPassCount.coerceIn(1, (members.size - 1).coerceAtLeast(1))
+            SelectionType.SELECCION_DIRECTA -> {
+                if (!last && vote == DirectVote.REPLICA) {
+                    if (passIds.isNotEmpty()) {
+                        throw ApiException(400, "Si pides réplica no marques quién pasa.", "wrong_filter")
+                    }
+                    return
+                }
+                if (last && vote == DirectVote.REPLICA) {
+                    throw ApiException(400, "En la última réplica no se vota réplica extra.", "no_extra_last")
+                }
+                val n = passTarget(phase, members.size)
                 if (passIds.isEmpty()) {
                     throw ApiException(400, "Marca quién pasa de este grupo.", "need_pass")
                 }
@@ -56,7 +71,7 @@ object FilterEngine {
                     throw ApiException(400, "Elegiste un MC que no está en este grupo.", "bad_pass")
                 }
                 if (passIds.size != n && members.size > n) {
-                    throw ApiException(400, "En este torneo pasan $n por grupo.", "pass_count")
+                    throw ApiException(400, "En esta fase pasan $n por grupo.", "pass_count")
                 }
                 if (passIds.size >= members.size && members.size > 1) {
                     throw ApiException(400, "Tiene que quedar al menos uno fuera.", "all_pass")
@@ -79,21 +94,24 @@ object FilterEngine {
     }
 
     fun groupOutcome(
-        tournament: Tournament,
+        phase: Phase,
         battle: Battle,
         scores: List<Score>,
         judgeIds: List<String>,
     ): FilterGroupOutcome {
         val members = battle.memberIds()
-        val locked = judgeIds.isNotEmpty() && judgeIds.all { jid -> scores.any { it.judgeId == jid } }
+        val last = phase.replicaCount.coerceAtLeast(1)
+        val locked = judgeIds.isNotEmpty() && judgeIds.all { jid ->
+            (1..last).all { n -> scores.any { it.judgeId == jid && it.replicaN == n } }
+        }
         val totals = totals(battle, scores)
         if (!locked) {
             return FilterGroupOutcome(emptyList(), totals, false, false)
         }
-        return when (tournament.filterAdvanceMode) {
-            FilterAdvanceMode.PUNTAJE -> FilterGroupOutcome(emptyList(), totals, false, true)
-            FilterAdvanceMode.DECISION_POR_FILTRO -> {
-                val n = tournament.filterPassCount.coerceIn(1, (members.size - 1).coerceAtLeast(1))
+        val n = passTarget(phase, members.size)
+        return when (phase.selectionType) {
+            SelectionType.PUNTAJE -> rankPass(members, totals, n)
+            SelectionType.SELECCION_DIRECTA -> {
                 val votes = members.associateWith { id -> scores.count { id in it.passIds } }
                 val ordered = members.sortedWith(compareByDescending<String> { votes[it] ?: 0 }.thenBy { it })
                 val cutoff = votes[ordered.getOrNull(n - 1)] ?: 0
@@ -105,6 +123,17 @@ object FilterEngine {
                 FilterGroupOutcome(suggested, totals, tie, true)
             }
         }
+    }
+
+    private fun rankPass(members: List<String>, totals: Map<String, Double>, n: Int): FilterGroupOutcome {
+        val ordered = members.sortedWith(compareByDescending<String> { totals[it] ?: 0.0 }.thenBy { it })
+        val cutoff = totals[ordered.getOrNull(n - 1)] ?: 0.0
+        val tied = ordered.filter { (totals[it] ?: 0.0) == cutoff }
+        val clear = ordered.filter { (totals[it] ?: 0.0) > cutoff }
+        val need = n - clear.size
+        val tie = tied.size > need && need > 0
+        val suggested = if (tie) clear else ordered.take(n)
+        return FilterGroupOutcome(suggested, totals, tie, true)
     }
 
     fun ranking(

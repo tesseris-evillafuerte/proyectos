@@ -35,6 +35,16 @@ data class AuthOut(
 data class JoinIn(val organizerPhone: String, val pin: String, val alias: String)
 
 @Serializable
+data class PhaseConfig(
+    val type: String,
+    val enabled: Boolean = true,
+    val groupSize: Int = 2,
+    val advanceCount: Int = 1,
+    val replicaCount: Int = 3,
+    val selectionType: String = "PUNTAJE",
+)
+
+@Serializable
 data class TournamentPublic(
     val id: String,
     val organizerId: String,
@@ -51,6 +61,7 @@ data class TournamentPublic(
     val filterGroupSize: Int = 2,
     val filterAdvanceMode: String = "PUNTAJE",
     val filterPassCount: Int = 1,
+    val phasesConfig: List<PhaseConfig> = emptyList(),
     val pinDemo: String? = null,
     val participantCount: Int = 0,
     val judgeConnected: Int = 0,
@@ -61,17 +72,18 @@ data class TournamentPublic(
 @Serializable
 data class CreateTournamentIn(
     val name: String,
-    val venue: String,
-    val dateIso: String,
-    val scoringMode: String,
-    val replicaCount: Int,
+    val venue: String = "Por definir",
+    val dateIso: String = "",
+    val scoringMode: String = "GANADOR_DIRECTO",
+    val replicaCount: Int = 3,
     val judgeCount: Int = 3,
-    val initialPhase: String,
-    val bracketSize: Int,
+    val initialPhase: String = "FILTROS",
+    val bracketSize: Int = 16,
     val pin: String? = null,
     val filterGroupSize: Int = 2,
     val filterAdvanceMode: String = "PUNTAJE",
     val filterPassCount: Int = 1,
+    val phases: List<PhaseConfig> = emptyList(),
 )
 
 @Serializable
@@ -116,6 +128,10 @@ data class Phase(
     val type: String,
     val order: Int,
     val bracketSize: Int,
+    val groupSize: Int = 2,
+    val advanceCount: Int = 1,
+    val replicaCount: Int = 3,
+    val selectionType: String = "PUNTAJE",
 )
 
 @Serializable
@@ -205,6 +221,8 @@ data class BattleView(
     val replicaCount: Int = 3,
     val scoringMode: String = "GANADOR_DIRECTO",
     val tournamentStatus: String = "EN_CURSO",
+    val selectionType: String? = null,
+    val advanceCount: Int = 1,
 )
 
 @Serializable
@@ -264,4 +282,6 @@ fun phaseEs(type: String) = when (type) {
 
 fun modeEs(mode: String) = if (mode == "NUMERICO") "Puntaje 0–10" else "Ganador directo"
 
-fun filterAdvanceEs(mode: String) = if (mode == "DECISION_POR_FILTRO") "Decisión por filtro" else "Puntaje (ranking)"
+fun filterAdvanceEs(mode: String) = if (mode == "DECISION_POR_FILTRO" || mode == "SELECCION_DIRECTA") "Selección directa" else "Puntaje"
+
+fun selectionEs(mode: String) = if (mode == "SELECCION_DIRECTA" || mode == "DECISION_POR_FILTRO") "Selección directa" else "Puntaje"
