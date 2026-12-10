@@ -8,11 +8,14 @@ Este repo **no pide un proyecto Firebase** para el demo: el servidor Ktor en el 
 
 | Rol | Qué puede hacer |
 | --- | --- |
-| Organizador | Cuenta por celular (OTP demo), CRUD de torneos, PIN, inscripción en mesa el mismo día (sin pagos), armar llave con byes, reloj, confirmar acta |
-| Juez | Entra con número + PIN, puntúa réplica a réplica (números 0–10 **o** ganador directo). En la **última réplica no hay “réplica extra”** |
+| Organizador | Cuenta por celular (OTP demo), **configura el torneo** (no hay plantilla fija), PIN, inscripción en mesa el mismo día (sin pagos, **foto opcional**), armar llave con byes, reloj, confirmar acta |
+| Juez | Entra con número + PIN. En llave: puntúa réplica a réplica (números 0–10 **o** ganador directo). En filtros: puntaje por MC **o** marca quién pasa del grupo. En la **última réplica no hay “réplica extra”** |
 | Público | Fuera del MVP |
 
-Modos de puntaje (ajuste del torneo): `NUMERICO` o `GANADOR_DIRECTO`. Réplicas configurables al crear.
+El organizador arma cada torneo: modo de puntaje (`NUMERICO` o `GANADOR_DIRECTO`), réplicas, jueces, fase inicial, tamaño de llave. Si hay **filtros**, también elige **MCs por grupo** (2, 3, 4, …) y **cómo se avanza**:
+
+- **Puntaje:** los jueces puntúan a todos del grupo; cuando **terminan todos** los grupos, se arma un ranking y clasifican los mejores.
+- **Decisión por filtro:** en **cada grupo** los jueces marcan quién pasa (no hay ranking global).
 
 ## Cómo correr el servidor (nube del demo)
 
@@ -53,9 +56,13 @@ O abre el módulo `androidApp` en Android Studio.
 1. `./gradlew :server:run`
 2. Abre `http://localhost:8080`
 3. Organizador: celular `999111222`, pide código, entra con el OTP demo.
-4. **Cargar ejemplo Callao** (8 MCs, cuartos, ganador directo, 3 réplicas) **o** crea el tuyo y publica.
-5. En otra pestaña / incógnito: **Soy juez**, mismo celular, el PIN de la ficha, alias. Repite hasta 3 jueces.
-6. Organizador: cierra inscripción → arranca → abre una batalla → reloj. Cada juez vota. Confirma el acta.
+4. **Cargar ejemplo Callao** (8 MCs, cuartos, ganador directo, 3 réplicas) **o** crea el tuyo: elige fase, réplicas, **tamaño de grupo de filtro** y **Puntaje vs Decisión por filtro**.
+5. En inscripción: nombre artístico, celular opcional, **foto opcional**. El cobro sigue fuera de la app.
+6. En otra pestaña / incógnito: **Soy juez**, mismo celular, el PIN de la ficha, alias. Repite hasta el n° de jueces del torneo.
+7. Organizador: cierra inscripción → arranca → abre un **grupo de filtros** o una batalla → reloj.
+   - **Puntaje:** el juez pone 0–10 a cada MC del grupo. Recién cuando **todos** los grupos están cerrados aparece el ranking y avanzan los mejores.
+   - **Decisión por filtro:** el juez marca quién pasa **en ese grupo**. No hay ranking global.
+8. En la llave posterior, cada juez vota réplica a réplica. Confirma el acta. En la última réplica no hay “réplica extra”.
 
 ## Tests del dominio (llave, PIN, última réplica, empate)
 

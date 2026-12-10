@@ -25,6 +25,7 @@ object BracketEngine {
         participants: List<Participant>,
         rng: Random = Random.Default,
         now: Long = System.currentTimeMillis(),
+        filterGroupSize: Int = 2,
     ): GeneratedBracket {
         if (participants.size < 2) {
             throw ApiException(400, "Se necesitan al menos 2 MCs para armar la llave.", "need_players")
@@ -33,9 +34,6 @@ object BracketEngine {
         val shuffled = participants.shuffled(rng).map { it.copy(status = ParticipantStatus.SEED) }
         val firstPower = seq.first { it != PhaseType.FILTROS }
         val target = Phases.slotCount(firstPower)
-        if (seq.first() == PhaseType.FILTROS && shuffled.size <= target) {
-            seq = seq.drop(1)
-        }
         if (seq.first() != PhaseType.FILTROS && shuffled.size > Phases.slotCount(seq.first())) {
             throw ApiException(
                 400,
@@ -73,41 +71,25 @@ object BracketEngine {
         val first = phases.first()
         val filled: List<Battle>
         if (first.type == PhaseType.FILTROS) {
-            val next = phases[1]
-            val nextSlots = Phases.slotCount(next.type)
-            val fights = shuffled.size - nextSlots
-            val fighterCount = fights * 2
-            val byes = shuffled.drop(fighterCount)
-            val fighters = shuffled.take(fighterCount)
-            val nextBattles = battles.filter { it.phaseId == next.id }.sortedBy { it.slot }
-            // Direct byes occupy the first slots of the next phase.
-            byes.forEachIndexed { idx, p ->
-                val parent = nextBattles[idx / 2]
-                val slot = if (idx % 2 == 0) AdvanceSlot.A else AdvanceSlot.B
-                val i = battles.indexOfFirst { it.id == parent.id }
-                battles[i] = if (slot == AdvanceSlot.A) {
-                    battles[i].copy(mcAId = p.id)
-                } else {
-                    battles[i].copy(mcBId = p.id)
-                }
-            }
-            val startSlot = byes.size
-            filled = (0 until fights).map { i ->
-                val destIndex = startSlot + i
-                val parent = nextBattles[destIndex / 2]
-                val adv = if (destIndex % 2 == 0) AdvanceSlot.A else AdvanceSlot.B
-                finalizePair(
-                    Battle(
-                        id = Ids.new("bt"),
-                        tournamentId = tournamentId,
-                        phaseId = first.id,
-                        slot = i,
-                        advanceToBattleId = parent.id,
-                        advanceSlot = adv,
-                    ),
-                    fighters[i * 2].id,
-                    fighters[i * 2 + 1].id,
-                    now,
+            val chunks = FilterEngine.chunkGroups(shuffled.map { it.id }, filterGroupSize)
+            filled = chunks.mapIndexed { i, ids ->
+                val a = ids.getOrNull(0)
+                val b = ids.getOrNull(1)
+                val bye = ids.size == 1
+                Battle(
+                    id = Ids.new("bt"),
+                    tournamentId = tournamentId,
+                    phaseId = first.id,
+                    slot = i,
+                    mcAId = a,
+                    mcBId = b,
+                    mcIds = ids,
+                    isFilterGroup = true,
+                    passedIds = if (bye) ids else emptyList(),
+                    status = if (bye) BattleStatus.CERRADA else BattleStatus.PENDIENTE,
+                    winnerId = if (bye) a else null,
+                    decisionType = if (bye) DecisionType.WALKOVER else null,
+                    closedAt = if (bye) now else null,
                 )
             }
             battles += filled
@@ -162,6 +144,20 @@ object BracketEngine {
             .forEach { advanceWinner(state, it) }
     }
 
+    fun fillNextPhase(state: MutableAppState, tournamentId: String, advancerIds: List<String>, now: Long = System.currentTimeMillis()) {
+        val ph = state.phases.filter { it.tournamentId == tournamentId }.sortedBy { it.order }
+        val filter = ph.firstOrNull { it.type == PhaseType.FILTROS } ?: return
+        val next = ph.firstOrNull { it.order == filter.order + 1 } ?: return
+        val shells = state.battles.filter { it.phaseId == next.id }.sortedBy { it.slot }
+        if (shells.isEmpty()) return
+        val filled = pairWithByes(shells, advancerIds, now)
+        filled.forEach { b ->
+            val i = state.battles.indexOfFirst { it.id == b.id }
+            if (i >= 0) state.battles[i] = b else state.battles += b
+        }
+        applyWalkoverAdvances(state, tournamentId)
+    }
+
     fun advanceWinner(state: MutableAppState, battle: Battle) {
         val winnerId = battle.winnerId ?: return
         val nextId = battle.advanceToBattleId ?: return
@@ -175,6 +171,9 @@ object BracketEngine {
         val feeders = state.battles.filter { it.advanceToBattleId == updated.id }
         if (feeders.isNotEmpty() && feeders.all { it.status == BattleStatus.CERRADA }) {
             updated = state.battles.first { it.id == updated.id }
+            val placed = setOfNotNull(updated.mcAId, updated.mcBId)
+            val feederWinners = feeders.mapNotNull { it.winnerId }
+            if (feederWinners.any { it !in placed }) return
             val a = updated.mcAId
             val b = updated.mcBId
             val now = System.currentTimeMillis()

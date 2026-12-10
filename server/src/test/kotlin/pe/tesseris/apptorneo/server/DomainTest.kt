@@ -3,6 +3,7 @@ package pe.tesseris.apptorneo.server
 import pe.tesseris.apptorneo.server.logic.ApiException
 import pe.tesseris.apptorneo.server.logic.AppService
 import pe.tesseris.apptorneo.server.logic.BracketEngine
+import pe.tesseris.apptorneo.server.logic.FilterEngine
 import pe.tesseris.apptorneo.server.logic.JudgingEngine
 import pe.tesseris.apptorneo.server.logic.Phones
 import pe.tesseris.apptorneo.server.models.Battle
@@ -15,6 +16,8 @@ import pe.tesseris.apptorneo.server.models.PhaseType
 import pe.tesseris.apptorneo.server.models.Score
 import pe.tesseris.apptorneo.server.models.ScoreIn
 import pe.tesseris.apptorneo.server.models.ScoringMode
+import pe.tesseris.apptorneo.server.models.FilterAdvanceMode
+import pe.tesseris.apptorneo.server.store.PhotoStore
 import pe.tesseris.apptorneo.server.store.Store
 import java.nio.file.Files
 import kotlin.random.Random
@@ -58,6 +61,23 @@ class BracketTest {
         assertTrue(cuartos.all { it.mcAId != null && it.mcBId != null })
         assertTrue(cuartos.none { it.decisionType != null })
     }
+
+    @Test
+    fun filtrosEnGruposDeTres() {
+        val players = (1..9).map { Participant("p$it", "tn", "MC $it", createdAt = 0) }
+        val g = BracketEngine.generate("tn", PhaseType.FILTROS, 8, players, Random(3), now = 1, filterGroupSize = 3)
+        val filtros = g.battles.filter { it.isFilterGroup }
+        assertEquals(3, filtros.size)
+        assertTrue(filtros.all { it.mcIds.size == 3 })
+        assertEquals(PhaseType.FILTROS, g.phases.first().type)
+    }
+
+    @Test
+    fun restoDeUnoEsBye() {
+        val chunks = FilterEngine.chunkGroups((1..7).map { "p$it" }, 3)
+        assertEquals(3, chunks.size)
+        assertEquals(1, chunks.last().size)
+    }
 }
 
 class JudgingTest {
@@ -98,7 +118,7 @@ class JudgingTest {
 class FlowTest {
     private fun service(): AppService {
         val dir = Files.createTempDirectory("torneo-test")
-        return AppService(Store(dir.resolve("store.json")))
+        return AppService(Store(dir.resolve("store.json")), photos = PhotoStore(dir.resolve("photos")))
     }
 
     @Test
@@ -169,6 +189,99 @@ class FlowTest {
         val closed = svc.confirmWinner(s, battle.battle.id, pe.tesseris.apptorneo.server.models.ConfirmWinnerIn())
         assertEquals("CERRADA", closed.battle.status.name)
         assertEquals(battle.mcA?.id, closed.battle.winnerId)
+    }
+
+    @Test
+    fun fotoOpcionalEnMesa() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn("Fotos", "Lima", "2026-12-20", ScoringMode.NUMERICO, 2, 3, PhaseType.CUARTOS, 8),
+        )
+        svc.publish(s, t.id)
+        val sin = svc.addParticipant(s, t.id, ParticipantIn("Sin foto"))
+        assertNull(sin.first.photoUrl)
+        val jpeg = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        val con = svc.addParticipant(s, t.id, ParticipantIn("Con foto", photoBase64 = jpeg))
+        assertNotNull(con.first.photoUrl)
+        assertTrue(svc.photoBytes(con.first.id).isNotEmpty())
+    }
+
+    @Test
+    fun filtrosPuntajeArmaRanking() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn(
+                "Filtros puntaje", "Callao", "2026-12-20", ScoringMode.NUMERICO, 2, 1,
+                PhaseType.FILTROS, 8,
+                filterGroupSize = 2,
+                filterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+                filterPassCount = 1,
+            ),
+        )
+        svc.publish(s, t.id)
+        listOf("A1", "A2", "B1", "B2").forEach { svc.addParticipant(s, t.id, ParticipantIn(it)) }
+        val pin = svc.getTournament(s, t.id).pinDemo!!
+        val j1 = svc.joinJudge(JoinIn(t.organizerPhone, pin, "J1"))
+        svc.closeInscription(s, t.id, seed = 1)
+        svc.startTournament(s, t.id)
+        val groups = svc.bracket(s, t.id).battles.filter { it.isFilterGroup && it.battle.status.name == "PENDIENTE" }
+        assertEquals(2, groups.size)
+        groups.forEach { g ->
+            val ids = g.mcs.map { it.id }
+            svc.openBattle(s, g.battle.id)
+            svc.submitScore(
+                svc.session(j1.token),
+                g.battle.id,
+                ScoreIn(1, scoresByMc = ids.associateWith { id -> if (id == ids.first()) 9.0 else 3.0 }),
+            )
+            svc.confirmWinner(s, g.battle.id, pe.tesseris.apptorneo.server.models.ConfirmWinnerIn())
+        }
+        val br = svc.bracket(s, t.id)
+        assertTrue(br.filterRanking.any { it.advances })
+        val next = br.battles.filter { !it.isFilterGroup && it.phase.type.name != "FILTROS" }
+        assertTrue(next.any { it.mcA != null || it.mcB != null })
+    }
+
+    @Test
+    fun filtrosDecisionPorGrupo() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn(
+                "Filtros decision", "Callao", "2026-12-20", ScoringMode.GANADOR_DIRECTO, 2, 1,
+                PhaseType.FILTROS, 8,
+                filterGroupSize = 3,
+                filterAdvanceMode = FilterAdvanceMode.DECISION_POR_FILTRO,
+                filterPassCount = 1,
+            ),
+        )
+        svc.publish(s, t.id)
+        listOf("Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis").forEach { svc.addParticipant(s, t.id, ParticipantIn(it)) }
+        val pin = svc.getTournament(s, t.id).pinDemo!!
+        val j1 = svc.joinJudge(JoinIn(t.organizerPhone, pin, "J1"))
+        svc.closeInscription(s, t.id, seed = 2)
+        svc.startTournament(s, t.id)
+        val groups = svc.bracket(s, t.id).battles.filter { it.isFilterGroup && it.battle.status.name == "PENDIENTE" }
+        assertEquals(2, groups.size)
+        assertTrue(groups.all { it.mcs.size == 3 })
+        groups.forEach { g ->
+            val pass = g.mcs.first().id
+            svc.openBattle(s, g.battle.id)
+            svc.submitScore(svc.session(j1.token), g.battle.id, ScoreIn(1, passIds = listOf(pass)))
+            val closed = svc.confirmWinner(s, g.battle.id, pe.tesseris.apptorneo.server.models.ConfirmWinnerIn())
+            assertEquals(listOf(pass), closed.battle.passedIds)
+        }
+        val br = svc.bracket(s, t.id)
+        val live = br.battles.filter { !it.isFilterGroup && it.mcs.size == 2 && it.battle.status.name == "PENDIENTE" }
+        assertTrue(live.isNotEmpty(), "Los que pasan del filtro deben verse en una batalla de llave, no en un bye cerrado")
     }
 }
 

@@ -6,6 +6,8 @@ enum class Role { ORGANIZADOR, JUEZ }
 
 enum class ScoringMode { NUMERICO, GANADOR_DIRECTO }
 
+enum class FilterAdvanceMode { PUNTAJE, DECISION_POR_FILTRO }
+
 enum class TournamentStatus {
     BORRADOR,
     INSCRIPCION,
@@ -27,7 +29,7 @@ enum class ParticipantStatus { INSCRITO, SEED, ELIMINADO, CAMPEON }
 
 enum class BattleStatus { PENDIENTE, ABIERTA, CERRADA, ANULADA }
 
-enum class DecisionType { UNANIME, SPLIT, DESEMPATE_ORGANIZADOR, WALKOVER }
+enum class DecisionType { UNANIME, SPLIT, DESEMPATE_ORGANIZADOR, WALKOVER, FILTRO_PUNTAJE, FILTRO_DECISION }
 
 enum class DirectVote { A, B, REPLICA }
 
@@ -76,6 +78,9 @@ data class Tournament(
     val judgeCount: Int,
     val initialPhase: PhaseType,
     val bracketSize: Int,
+    val filterGroupSize: Int = 2,
+    val filterAdvanceMode: FilterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+    val filterPassCount: Int = 1,
     val createdAt: Long,
     val updatedAt: Long,
 )
@@ -86,6 +91,7 @@ data class Participant(
     val tournamentId: String,
     val artisticName: String,
     val contact: String? = null,
+    val photoUrl: String? = null,
     val status: ParticipantStatus = ParticipantStatus.INSCRITO,
     val createdAt: Long,
 )
@@ -107,6 +113,9 @@ data class Battle(
     val slot: Int,
     val mcAId: String? = null,
     val mcBId: String? = null,
+    val mcIds: List<String> = emptyList(),
+    val isFilterGroup: Boolean = false,
+    val passedIds: List<String> = emptyList(),
     val status: BattleStatus = BattleStatus.PENDIENTE,
     val winnerId: String? = null,
     val decisionType: DecisionType? = null,
@@ -150,6 +159,8 @@ data class Score(
     val scoreA: Double? = null,
     val scoreB: Double? = null,
     val vote: DirectVote? = null,
+    val scoresByMc: Map<String, Double> = emptyMap(),
+    val passIds: List<String> = emptyList(),
     val lockedAt: Long,
 )
 
@@ -199,6 +210,9 @@ data class CreateTournamentIn(
     val initialPhase: PhaseType,
     val bracketSize: Int,
     val pin: String? = null,
+    val filterGroupSize: Int = 2,
+    val filterAdvanceMode: FilterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+    val filterPassCount: Int = 1,
 )
 
 @Serializable
@@ -211,10 +225,13 @@ data class PatchTournamentIn(
     val judgeCount: Int? = null,
     val initialPhase: PhaseType? = null,
     val bracketSize: Int? = null,
+    val filterGroupSize: Int? = null,
+    val filterAdvanceMode: FilterAdvanceMode? = null,
+    val filterPassCount: Int? = null,
 )
 
 @Serializable
-data class ParticipantIn(val artisticName: String, val contact: String? = null)
+data class ParticipantIn(val artisticName: String, val contact: String? = null, val photoBase64: String? = null)
 
 @Serializable
 data class DuplicateWarning(val warning: String, val existingId: String)
@@ -228,10 +245,12 @@ data class ScoreIn(
     val scoreA: Double? = null,
     val scoreB: Double? = null,
     val vote: DirectVote? = null,
+    val scoresByMc: Map<String, Double> = emptyMap(),
+    val passIds: List<String> = emptyList(),
 )
 
 @Serializable
-data class ConfirmWinnerIn(val winnerId: String? = null, val reason: String? = null)
+data class ConfirmWinnerIn(val winnerId: String? = null, val passIds: List<String>? = null, val reason: String? = null)
 
 @Serializable
 data class AnnulIn(val reason: String)
@@ -260,6 +279,12 @@ data class BattleView(
     val phase: Phase,
     val mcA: Participant?,
     val mcB: Participant?,
+    val mcs: List<Participant> = emptyList(),
+    val isFilterGroup: Boolean = false,
+    val filterAdvanceMode: FilterAdvanceMode? = null,
+    val suggestedPassIds: List<String> = emptyList(),
+    val totalsByMc: Map<String, Double> = emptyMap(),
+    val filterRanking: List<FilterRankRow> = emptyList(),
     val judges: List<JudgeSession>,
     val scores: List<Score>,
     val clock: ClockState?,
@@ -280,6 +305,7 @@ data class BracketView(
     val phases: List<Phase>,
     val battles: List<BattleView>,
     val participants: List<Participant>,
+    val filterRanking: List<FilterRankRow> = emptyList(),
 )
 
 @Serializable
@@ -296,6 +322,9 @@ data class TournamentPublic(
     val judgeCount: Int,
     val initialPhase: PhaseType,
     val bracketSize: Int,
+    val filterGroupSize: Int = 2,
+    val filterAdvanceMode: FilterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+    val filterPassCount: Int = 1,
     val pinDemo: String? = null,
     val participantCount: Int = 0,
     val judgeConnected: Int = 0,
@@ -320,6 +349,18 @@ data class WsEvent(
     val at: Long,
 )
 
+@Serializable
+data class FilterRankRow(
+    val participantId: String,
+    val artisticName: String,
+    val total: Double,
+    val rank: Int,
+    val advances: Boolean,
+)
+
+fun Battle.memberIds(): List<String> =
+    if (mcIds.isNotEmpty()) mcIds else listOfNotNull(mcAId, mcBId)
+
 fun Tournament.toPublic(participantCount: Int, judgeConnected: Int, includePin: Boolean): TournamentPublic =
     TournamentPublic(
         id = id,
@@ -334,6 +375,9 @@ fun Tournament.toPublic(participantCount: Int, judgeConnected: Int, includePin: 
         judgeCount = judgeCount,
         initialPhase = initialPhase,
         bracketSize = bracketSize,
+        filterGroupSize = filterGroupSize,
+        filterAdvanceMode = filterAdvanceMode,
+        filterPassCount = filterPassCount,
         pinDemo = if (includePin) pinPlainDemo else null,
         participantCount = participantCount,
         judgeConnected = judgeConnected,

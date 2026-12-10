@@ -1,5 +1,6 @@
 package pe.tesseris.apptorneo.server.api
 
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
@@ -7,8 +8,8 @@ import io.ktor.server.http.content.staticResources
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondRedirect
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
@@ -154,6 +155,10 @@ fun Application.api(service: AppService) {
             post("/battles/{id}/annul") {
                 val s = service.session(call.bearer())
                 call.respond(service.annulBattle(s, call.parameters["id"]!!, call.receive<AnnulIn>().reason))
+            }
+            get("/photos/{id}") {
+                val bytes = service.photoBytes(call.parameters["id"]!!)
+                call.respondBytes(bytes, ContentType.Image.JPEG)
             }
             get("/live") {
                 val s = service.session(call.bearer())

@@ -16,6 +16,7 @@ import pe.tesseris.apptorneo.data.BattleView
 import pe.tesseris.apptorneo.data.BracketView
 import pe.tesseris.apptorneo.data.CreateTournamentIn
 import pe.tesseris.apptorneo.data.MeOut
+import pe.tesseris.apptorneo.data.PatchTournamentIn
 import pe.tesseris.apptorneo.data.Participant
 import pe.tesseris.apptorneo.data.ScoreIn
 import pe.tesseris.apptorneo.data.SessionStore
@@ -141,11 +142,17 @@ class TorneoViewModel(
         _state.update { it.copy(tournament = it.tournament?.copy(pinDemo = pin.pin), notice = "Nuevo PIN: ${pin.pin}") }
     }
 
-    fun addMc(name: String, contact: String?) = run {
+    fun saveConfig(body: PatchTournamentIn) = run {
         val id = _state.value.tournament!!.id
-        val r = api.addParticipant(id, name, contact)
+        val t = api.patch(id, body)
+        _state.update { it.copy(tournament = t, notice = "Configuración guardada.") }
+    }
+
+    fun addMc(name: String, contact: String?, photoBase64: String? = null) = run {
+        val id = _state.value.tournament!!.id
+        val r = api.addParticipant(id, name, contact, photoBase64)
         val ps = api.participants(id)
-        _state.update { it.copy(participants = ps, notice = r.warning?.warning) }
+        _state.update { it.copy(participants = ps, notice = r.warning?.warning ?: if (photoBase64 != null) "Inscrito con foto." else null) }
     }
 
     fun removeMc(pid: String) = run {
@@ -192,8 +199,8 @@ class TorneoViewModel(
         _state.update { it.copy(battle = if (start) api.clockStart(id) else api.clockPause(id)) }
     }
 
-    fun confirm(winnerId: String? = null) = run {
-        val b = api.confirm(_state.value.battle!!.battle.id, winnerId)
+    fun confirm(winnerId: String? = null, passIds: List<String>? = null) = run {
+        val b = api.confirm(_state.value.battle!!.battle.id, winnerId, passIds)
         _state.update { it.copy(battle = b, notice = "Acta cerrada.") }
         loadBracket(b.battle.tournamentId)
     }
@@ -213,6 +220,18 @@ class TorneoViewModel(
         val battle = _state.value.battle!!
         val r = api.score(battle.battle.id, ScoreIn(battle.battle.currentReplica, vote = vote))
         _state.update { it.copy(battle = r, notice = "Voto cerrado.") }
+    }
+
+    fun voteFilterScores(scores: Map<String, Double>) = run {
+        val battle = _state.value.battle!!
+        val r = api.score(battle.battle.id, ScoreIn(battle.battle.currentReplica, scoresByMc = scores))
+        _state.update { it.copy(battle = r, notice = "Puntaje cerrado.") }
+    }
+
+    fun voteFilterPass(ids: List<String>) = run {
+        val battle = _state.value.battle!!
+        val r = api.score(battle.battle.id, ScoreIn(battle.battle.currentReplica, passIds = ids))
+        _state.update { it.copy(battle = r, notice = "Decisión cerrada.") }
     }
 
     fun refreshLive() = run {

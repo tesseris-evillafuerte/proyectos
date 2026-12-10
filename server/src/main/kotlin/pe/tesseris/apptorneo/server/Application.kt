@@ -20,6 +20,7 @@ import pe.tesseris.apptorneo.server.api.api
 import pe.tesseris.apptorneo.server.logic.ApiException
 import pe.tesseris.apptorneo.server.logic.AppService
 import pe.tesseris.apptorneo.server.models.ErrorBody
+import pe.tesseris.apptorneo.server.store.PhotoStore
 import pe.tesseris.apptorneo.server.store.Store
 import java.nio.file.Path
 
@@ -27,12 +28,15 @@ fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
     val data = System.getenv("DATA_FILE") ?: "data/store.json"
     embeddedServer(Netty, port = port, host = "0.0.0.0") {
-        module(Store(Path.of(data)))
+        module(Store(Path.of(data)), PhotoStore(Path.of(data).parent.resolve("photos")))
     }.start(wait = true)
 }
 
-fun Application.module(store: Store = Store(Path.of(System.getenv("DATA_FILE") ?: "data/store.json"))) {
-    val service = AppService(store)
+fun Application.module(
+    store: Store = Store(Path.of(System.getenv("DATA_FILE") ?: "data/store.json")),
+    photos: PhotoStore = PhotoStore(Path.of(System.getenv("DATA_FILE") ?: "data/store.json").parent.resolve("photos")),
+) {
+    val service = AppService(store, photos = photos)
     install(ContentNegotiation) {
         json(
             Json {

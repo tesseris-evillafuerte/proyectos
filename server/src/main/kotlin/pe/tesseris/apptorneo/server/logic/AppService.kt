@@ -27,14 +27,24 @@ import pe.tesseris.apptorneo.server.models.Session
 import pe.tesseris.apptorneo.server.models.Tournament
 import pe.tesseris.apptorneo.server.models.TournamentPublic
 import pe.tesseris.apptorneo.server.models.TournamentStatus
+import pe.tesseris.apptorneo.server.models.DecisionType
+import pe.tesseris.apptorneo.server.models.FilterAdvanceMode
+import pe.tesseris.apptorneo.server.models.PhaseType
+import pe.tesseris.apptorneo.server.models.memberIds
 import pe.tesseris.apptorneo.server.models.toPublic
 import pe.tesseris.apptorneo.server.realtime.Hub
 import pe.tesseris.apptorneo.server.store.MutableAppState
+import pe.tesseris.apptorneo.server.store.PhotoStore
 import pe.tesseris.apptorneo.server.store.Store
+import java.nio.file.Path
 import java.security.SecureRandom
 import kotlin.random.Random
 
-class AppService(private val store: Store, val hub: Hub = Hub()) {
+class AppService(
+    private val store: Store,
+    val hub: Hub = Hub(),
+    private val photos: PhotoStore = PhotoStore(Path.of("data/photos")),
+) {
     private val rng = SecureRandom()
 
     fun requestOtp(phoneRaw: String, name: String): RequestOtpOut {
@@ -170,6 +180,9 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
             judgeCount = body.judgeCount,
             initialPhase = body.initialPhase,
             bracketSize = body.bracketSize,
+            filterGroupSize = body.filterGroupSize,
+            filterAdvanceMode = body.filterAdvanceMode,
+            filterPassCount = body.filterPassCount,
             createdAt = now,
             updatedAt = now,
         )
@@ -193,12 +206,18 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
                 judgeCount = body.judgeCount ?: t.judgeCount,
                 initialPhase = body.initialPhase ?: t.initialPhase,
                 bracketSize = body.bracketSize ?: t.bracketSize,
+                filterGroupSize = body.filterGroupSize ?: t.filterGroupSize,
+                filterAdvanceMode = body.filterAdvanceMode ?: t.filterAdvanceMode,
+                filterPassCount = body.filterPassCount ?: t.filterPassCount,
                 updatedAt = System.currentTimeMillis(),
             )
             validateCreate(
                 CreateTournamentIn(
                     updated.name, updated.venue, updated.dateIso, updated.scoringMode,
                     updated.replicaCount, updated.judgeCount, updated.initialPhase, updated.bracketSize,
+                    filterGroupSize = updated.filterGroupSize,
+                    filterAdvanceMode = updated.filterAdvanceMode,
+                    filterPassCount = updated.filterPassCount,
                 ),
             )
             replaceTournament(updated)
@@ -254,11 +273,14 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
                 Names.normalize(p.artisticName) == Names.normalize(name) ||
                     (contactE164 != null && p.contact != null && p.contact == contactE164)
             }
+            val pid = Ids.new("mc")
+            val photoUrl = photos.save(pid, body.photoBase64)
             val p = Participant(
-                id = Ids.new("mc"),
+                id = pid,
                 tournamentId = tournamentId,
                 artisticName = name,
                 contact = contactE164,
+                photoUrl = photoUrl,
                 createdAt = now,
             )
             participants += p
@@ -286,8 +308,12 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
                 throw ApiException(409, "Ya no se puede borrar inscritos.", "not_inscription")
             }
             participants.removeAll { it.id == participantId && it.tournamentId == tournamentId }
+            photos.delete(participantId)
         }
     }
+
+    fun photoBytes(id: String): ByteArray =
+        photos.load(id) ?: throw ApiException(404, "No hay foto.", "no_photo")
 
     fun closeInscription(session: Session, tournamentId: String, seed: Int? = null): BracketView {
         requireOrganizerOwner(session, tournamentId)
@@ -298,7 +324,10 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
             }
             val players = participants.filter { it.tournamentId == tournamentId }
             val rng = if (seed != null) Random(seed) else Random.Default
-            val generated = BracketEngine.generate(t.id, t.initialPhase, t.bracketSize, players, rng)
+            val generated = BracketEngine.generate(
+                t.id, t.initialPhase, t.bracketSize, players, rng,
+                filterGroupSize = t.filterGroupSize,
+            )
             phases.removeAll { it.tournamentId == tournamentId }
             battles.removeAll { it.tournamentId == tournamentId }
             phases += generated.phases
@@ -352,6 +381,7 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
                 phases = ph,
                 battles = bs.map { toBattleView(this, t, it) },
                 participants = ps,
+                filterRanking = filterRankingOf(this, t),
             )
         }
     }
@@ -378,7 +408,8 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
             if (b.status != BattleStatus.PENDIENTE) {
                 throw ApiException(409, "Esta batalla no está pendiente.", "bad_battle")
             }
-            if (b.mcAId == null || b.mcBId == null) {
+            val members = b.memberIds()
+            if (members.size < 2) {
                 throw ApiException(409, "Falta un MC (bye o llave incompleta).", "incomplete")
             }
             val connected = judges.filter { it.tournamentId == t.id }
@@ -451,7 +482,11 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
             if (body.replicaN != b.currentReplica) {
                 throw ApiException(409, "Estamos en la réplica ${b.currentReplica}.", "wrong_replica")
             }
-            JudgingEngine.validateScore(t, body.replicaN, body.scoreA, body.scoreB, body.vote)
+            if (b.isFilterGroup) {
+                FilterEngine.validateFilterVote(t, b, body.scoresByMc, body.passIds)
+            } else {
+                JudgingEngine.validateScore(t, body.replicaN, body.scoreA, body.scoreB, body.vote)
+            }
             scores.removeAll { it.battleId == battleId && it.judgeId == judge.id && it.replicaN == body.replicaN }
             scores += Score(
                 id = Ids.new("sc"),
@@ -461,6 +496,8 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
                 scoreA = body.scoreA,
                 scoreB = body.scoreB,
                 vote = body.vote,
+                scoresByMc = body.scoresByMc,
+                passIds = body.passIds,
                 lockedAt = System.currentTimeMillis(),
             )
             maybeAdvanceReplica(this, t, b)
@@ -475,46 +512,50 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
             val b = liveOrganizerBattle(session, battleId)
             val t = tournaments.first { it.id == b.tournamentId }
             val view = toBattleView(this, t, b)
-            val winnerId = when {
-                view.needsOrganizerTiebreak -> {
-                    val pick = body.winnerId ?: throw ApiException(400, "Empate: elige tú al ganador (queda en el acta).", "need_tiebreak")
-                    if (pick != b.mcAId && pick != b.mcBId) throw ApiException(400, "Ganador inválido.", "bad_winner")
-                    pick
-                }
-                body.winnerId != null -> {
-                    if (body.winnerId != view.suggestedWinnerId) {
-                        throw ApiException(400, "El acta ya tiene ganador por votos. Confirma sin cambiarlo, o anula la batalla.", "locked_winner")
-                    }
-                    body.winnerId
-                }
-                view.suggestedWinnerId != null -> view.suggestedWinnerId
-                else -> throw ApiException(409, "Todavía faltan votos de los jueces.", "need_votes")
-            }
             val now = System.currentTimeMillis()
-            val decision = if (view.needsOrganizerTiebreak) {
-                pe.tesseris.apptorneo.server.models.DecisionType.DESEMPATE_ORGANIZADOR
-            } else view.decisionPreview
-            val closed = b.copy(
-                status = BattleStatus.CERRADA,
-                winnerId = winnerId,
-                decisionType = decision,
-                closedAt = now,
-                replicaWinsA = view.battle.replicaWinsA,
-                replicaWinsB = view.battle.replicaWinsB,
-            )
-            replaceBattle(closed)
-            participants.filter { it.id == b.mcAId || it.id == b.mcBId }.forEach { p ->
-                if (p.id == winnerId) {
-                    val isFinal = phases.first { it.id == b.phaseId }.type == pe.tesseris.apptorneo.server.models.PhaseType.FINAL
-                    replaceParticipant(p.copy(status = if (isFinal) ParticipantStatus.CAMPEON else ParticipantStatus.SEED))
-                } else {
-                    replaceParticipant(p.copy(status = ParticipantStatus.ELIMINADO))
+            if (b.isFilterGroup) {
+                confirmFilterGroup(this, t, b, view, body, now)
+            } else {
+                val winnerId = when {
+                    view.needsOrganizerTiebreak -> {
+                        val pick = body.winnerId ?: throw ApiException(400, "Empate: elige tú al ganador (queda en el acta).", "need_tiebreak")
+                        if (pick != b.mcAId && pick != b.mcBId) throw ApiException(400, "Ganador inválido.", "bad_winner")
+                        pick
+                    }
+                    body.winnerId != null -> {
+                        if (body.winnerId != view.suggestedWinnerId) {
+                            throw ApiException(400, "El acta ya tiene ganador por votos. Confirma sin cambiarlo, o anula la batalla.", "locked_winner")
+                        }
+                        body.winnerId
+                    }
+                    view.suggestedWinnerId != null -> view.suggestedWinnerId
+                    else -> throw ApiException(409, "Todavía faltan votos de los jueces.", "need_votes")
                 }
-            }
-            BracketEngine.advanceWinner(this, closed)
-            val isFinal = phases.first { it.id == b.phaseId }.type == pe.tesseris.apptorneo.server.models.PhaseType.FINAL
-            if (isFinal) {
-                replaceTournament(t.copy(status = TournamentStatus.CERRADO, updatedAt = now))
+                val decision = if (view.needsOrganizerTiebreak) {
+                    DecisionType.DESEMPATE_ORGANIZADOR
+                } else view.decisionPreview
+                val closed = b.copy(
+                    status = BattleStatus.CERRADA,
+                    winnerId = winnerId,
+                    decisionType = decision,
+                    closedAt = now,
+                    replicaWinsA = view.battle.replicaWinsA,
+                    replicaWinsB = view.battle.replicaWinsB,
+                )
+                replaceBattle(closed)
+                participants.filter { it.id == b.mcAId || it.id == b.mcBId }.forEach { p ->
+                    if (p.id == winnerId) {
+                        val isFinal = phases.first { it.id == b.phaseId }.type == PhaseType.FINAL
+                        replaceParticipant(p.copy(status = if (isFinal) ParticipantStatus.CAMPEON else ParticipantStatus.SEED))
+                    } else {
+                        replaceParticipant(p.copy(status = ParticipantStatus.ELIMINADO))
+                    }
+                }
+                BracketEngine.advanceWinner(this, closed)
+                val isFinal = phases.first { it.id == b.phaseId }.type == PhaseType.FINAL
+                if (isFinal) {
+                    replaceTournament(t.copy(status = TournamentStatus.CERRADO, updatedAt = now))
+                }
             }
             hub.broadcast(t.id, "battle_closed", battleId)
         }
@@ -574,9 +615,98 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
         return getTournament(session, created.id)
     }
 
+    private fun confirmFilterGroup(
+        state: MutableAppState,
+        t: Tournament,
+        b: Battle,
+        view: BattleView,
+        body: ConfirmWinnerIn,
+        now: Long,
+    ) {
+        if (!view.scores.let { sc ->
+                val panel = view.judges.take(t.judgeCount)
+                panel.all { j -> sc.any { it.judgeId == j.id } }
+            }
+        ) {
+            throw ApiException(409, "Todavía faltan votos de los jueces en este grupo.", "need_votes")
+        }
+        val passed = when (t.filterAdvanceMode) {
+            FilterAdvanceMode.PUNTAJE -> emptyList()
+            FilterAdvanceMode.DECISION_POR_FILTRO -> {
+                when {
+                    view.needsOrganizerTiebreak -> {
+                        val pick = body.passIds ?: throw ApiException(400, "Empate en el grupo: elige tú quién pasa.", "need_tiebreak")
+                        if (pick.any { it !in b.memberIds() }) throw ApiException(400, "MC inválido.", "bad_pass")
+                        pick
+                    }
+                    body.passIds != null -> {
+                        if (body.passIds.toSet() != view.suggestedPassIds.toSet()) {
+                            throw ApiException(400, "El acta ya tiene quién pasa. Confirma o anula el grupo.", "locked_pass")
+                        }
+                        body.passIds
+                    }
+                    view.suggestedPassIds.isNotEmpty() -> view.suggestedPassIds
+                    else -> throw ApiException(409, "Todavía faltan votos.", "need_votes")
+                }
+            }
+        }
+        val decision = when {
+            t.filterAdvanceMode == FilterAdvanceMode.PUNTAJE -> DecisionType.FILTRO_PUNTAJE
+            view.needsOrganizerTiebreak -> DecisionType.DESEMPATE_ORGANIZADOR
+            else -> DecisionType.FILTRO_DECISION
+        }
+        state.replaceBattle(
+            b.copy(
+                status = BattleStatus.CERRADA,
+                passedIds = passed,
+                decisionType = decision,
+                closedAt = now,
+            ),
+        )
+        if (t.filterAdvanceMode == FilterAdvanceMode.DECISION_POR_FILTRO) {
+            b.memberIds().forEach { id ->
+                val p = state.participants.firstOrNull { it.id == id } ?: return@forEach
+                state.replaceParticipant(
+                    p.copy(status = if (id in passed) ParticipantStatus.SEED else ParticipantStatus.ELIMINADO),
+                )
+            }
+        }
+        maybePlaceFilterAdvancers(state, t, now)
+    }
+
+    private fun maybePlaceFilterAdvancers(state: MutableAppState, t: Tournament, now: Long) {
+        val filterPhase = state.phases.firstOrNull { it.tournamentId == t.id && it.type == PhaseType.FILTROS } ?: return
+        val groups = state.battles.filter { it.phaseId == filterPhase.id }
+        if (groups.isEmpty() || groups.any { it.status != BattleStatus.CERRADA && it.status != BattleStatus.ANULADA }) return
+        val nextSlots = Phases.slotCount(Phases.sequence(t.initialPhase, t.bracketSize).first { it != PhaseType.FILTROS })
+        val advancers = when (t.filterAdvanceMode) {
+            FilterAdvanceMode.PUNTAJE -> {
+                val rank = FilterEngine.ranking(groups, state.scores, state.participants, nextSlots)
+                rank.filter { it.advances }.map { it.participantId }
+            }
+            FilterAdvanceMode.DECISION_POR_FILTRO -> groups.flatMap { it.passedIds }
+        }
+        if (t.filterAdvanceMode == FilterAdvanceMode.PUNTAJE) {
+            val passSet = advancers.toSet()
+            groups.flatMap { it.memberIds() }.distinct().forEach { id ->
+                val p = state.participants.firstOrNull { it.id == id } ?: return@forEach
+                state.replaceParticipant(
+                    p.copy(status = if (id in passSet) ParticipantStatus.SEED else ParticipantStatus.ELIMINADO),
+                )
+            }
+        }
+        if (advancers.size > nextSlots) {
+            throw ApiException(
+                409,
+                "Clasificaron ${advancers.size} y la llave solo admite $nextSlots. Baja cuántos pasan por grupo o agranda la llave.",
+                "over_advance",
+            )
+        }
+        BracketEngine.fillNextPhase(state, t.id, advancers, now)
+    }
+
     private fun maybeAdvanceReplica(state: MutableAppState, t: Tournament, b: Battle) {
-        val judgeIds = state.judges.filter { it.tournamentId == t.id }.take(t.judgeCount).map { it.id }
-        // All currently connected judges for this replica, capped at judgeCount (first N joined).
+        if (b.isFilterGroup) return
         val panel = state.judges.filter { it.tournamentId == t.id }.sortedBy { it.joinedAt }.take(t.judgeCount)
         val panelIds = panel.map { it.id }
         val locked = panelIds.all { jid ->
@@ -617,8 +747,9 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
 
     private fun toBattleViewState(state: pe.tesseris.apptorneo.server.models.AppState, t: Tournament, b: Battle): BattleView {
         val phase = state.phases.first { it.id == b.phaseId }
-        val mcA = state.participants.firstOrNull { it.id == b.mcAId }
-        val mcB = state.participants.firstOrNull { it.id == b.mcBId }
+        val members = b.memberIds().mapNotNull { id -> state.participants.firstOrNull { it.id == id } }
+        val mcA = members.getOrNull(0) ?: state.participants.firstOrNull { it.id == b.mcAId }
+        val mcB = members.getOrNull(1) ?: state.participants.firstOrNull { it.id == b.mcBId }
         val judges = state.judges.filter { it.tournamentId == t.id }.sortedBy { it.joinedAt }
         val panel = judges.take(t.judgeCount)
         val scores = state.scores.filter { it.battleId == b.id }
@@ -626,10 +757,15 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
         val missing = panel.filter { j ->
             scores.none { it.judgeId == j.id && it.replicaN == b.currentReplica }
         }.map { it.id }
-        val outcome = JudgingEngine.outcome(t, b, scores, panel.map { it.id })
+        val filterOut = if (b.isFilterGroup) FilterEngine.groupOutcome(t, b, scores, panel.map { it.id }) else null
+        val outcome = if (b.isFilterGroup) {
+            BattleOutcome(null, filterOut?.needsOrganizerTiebreak == true, null, 0, 0, emptyList())
+        } else {
+            JudgingEngine.outcome(t, b, scores, panel.map { it.id })
+        }
         val canOpen = t.status == TournamentStatus.EN_CURSO &&
             b.status == BattleStatus.PENDIENTE &&
-            b.mcAId != null && b.mcBId != null &&
+            b.memberIds().size >= 2 &&
             judges.size >= t.judgeCount &&
             state.battles.none { it.tournamentId == t.id && it.status == BattleStatus.ABIERTA }
         return BattleView(
@@ -637,6 +773,12 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
             phase = phase,
             mcA = mcA,
             mcB = mcB,
+            mcs = members,
+            isFilterGroup = b.isFilterGroup,
+            filterAdvanceMode = if (b.isFilterGroup) t.filterAdvanceMode else null,
+            suggestedPassIds = filterOut?.suggestedPassIds ?: emptyList(),
+            totalsByMc = filterOut?.totalsByMc ?: emptyMap(),
+            filterRanking = if (b.isFilterGroup) filterRankingOf(state, t) else emptyList(),
             judges = judges,
             scores = scores,
             clock = clock,
@@ -646,10 +788,17 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
             needsOrganizerTiebreak = outcome.needsOrganizerTiebreak,
             canOpen = canOpen,
             decisionPreview = outcome.decision,
-            replicaCount = t.replicaCount,
+            replicaCount = if (b.isFilterGroup) 1 else t.replicaCount,
             scoringMode = t.scoringMode,
             tournamentStatus = t.status,
         )
+    }
+
+    private fun filterRankingOf(state: pe.tesseris.apptorneo.server.models.AppState, t: Tournament): List<pe.tesseris.apptorneo.server.models.FilterRankRow> {
+        val filterPhase = state.phases.firstOrNull { it.tournamentId == t.id && it.type == PhaseType.FILTROS } ?: return emptyList()
+        val groups = state.battles.filter { it.phaseId == filterPhase.id }
+        val next = Phases.sequence(t.initialPhase, t.bracketSize).first { it != PhaseType.FILTROS }
+        return FilterEngine.ranking(groups, state.scores, state.participants, Phases.slotCount(next))
     }
 
     private fun refreshClock(clock: ClockState): ClockState {
@@ -707,8 +856,9 @@ class AppService(private val store: Store, val hub: Hub = Hub()) {
         if (body.replicaCount !in 1..6) throw ApiException(400, "Las réplicas van de 1 a 6.", "bad_replicas")
         if (body.judgeCount !in listOf(1, 3, 5)) throw ApiException(400, "El panel de jueces debe ser impar (1, 3 o 5).", "bad_judges")
         if (body.bracketSize !in listOf(8, 16, 32)) throw ApiException(400, "La llave debe ser 8, 16 o 32.", "bad_bracket")
-        if (body.initialPhase == pe.tesseris.apptorneo.server.models.PhaseType.CUARTOS && body.bracketSize != 8) {
-            // allow mismatch: bracketSize used only for filtros / octavos
+        if (body.filterGroupSize !in 2..8) throw ApiException(400, "El grupo de filtro va de 2 a 8 MCs.", "bad_group")
+        if (body.filterPassCount < 1 || body.filterPassCount >= body.filterGroupSize) {
+            throw ApiException(400, "Cuántos pasan por grupo debe ser al menos 1 y menor que el tamaño del grupo.", "bad_pass_count")
         }
     }
 }

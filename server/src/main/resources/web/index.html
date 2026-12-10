@@ -52,7 +52,7 @@
     .mint { background: var(--mint); color: #04221c; }
     .ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
     .danger { background: #3a0d18; color: #ff8aa8; }
-    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #1d1d28; color: var(--gold); }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #1d1d28; color: var(--gold); margin: 0 6px 6px 0; }
     .err { background: #3a0d18; color: #ffb3c4; padding: 10px 12px; border-radius: 10px; margin: 10px 0; }
     .ok { background: #0d2a22; color: var(--mint); padding: 10px 12px; border-radius: 10px; margin: 10px 0; }
     .list { display: flex; flex-direction: column; gap: 8px; }
@@ -115,6 +115,7 @@
       return ({ FILTROS: "Filtros", LLAVE_32: "Llave de 32", OCTAVOS: "Octavos", CUARTOS: "Cuartos", SEMIS: "Semis", FINAL: "Final" })[s] || s;
     }
     function modeLabel(s) { return s === "NUMERICO" ? "Puntaje 0–10" : "Ganador directo"; }
+    function filterAdvLabel(s) { return s === "DECISION_POR_FILTRO" ? "Decisión por filtro" : "Puntaje (ranking)"; }
 
     async function api(path, opts = {}) {
       const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
@@ -255,7 +256,7 @@
           <h1>Tus torneos</h1>
           <p>Publica, inscribe en mesa el mismo día y ármale la llave. El PIN se lo dictas a los jueces.</p>
           <button class="primary" id="nuevo">Crear torneo</button>
-          <button class="gold" id="demo">Cargar ejemplo Callao</button>
+          <button class="gold" id="demo">Ejemplo rápido (opcional)</button>
         </div>
         <div class="list">${cards}</div>`;
     }
@@ -263,7 +264,8 @@
     function viewCreate() {
       return `
         <div class="card">
-          <h1>Nuevo torneo</h1>
+          <h1>Configura tu torneo</h1>
+          <p>Nada viene fijo: fases, réplicas, grupos de filtro y cómo se avanza los eliges tú.</p>
           <label>Nombre</label><input id="tName" placeholder="Punto Final Callao" />
           <div class="row">
             <div><label>Sede</label><input id="tVenue" placeholder="Plaza Grau" /></div>
@@ -290,16 +292,31 @@
             <div>
               <label>Fase inicial</label>
               <select id="tPhase">
-                <option value="FILTROS">Filtros</option>
+                <option value="FILTROS" selected>Filtros</option>
                 <option value="OCTAVOS">Octavos</option>
-                <option value="CUARTOS" selected>Cuartos</option>
+                <option value="CUARTOS">Cuartos</option>
                 <option value="SEMIS">Semis</option>
                 <option value="FINAL">Final</option>
               </select>
             </div>
           </div>
-          <label>Tamaño de llave (8 / 16 / 32)</label>
+          <label>Tamaño de llave después de filtros (8 / 16 / 32)</label>
           <select id="tSize"><option>8</option><option>16</option><option>32</option></select>
+          <div class="row">
+            <div>
+              <label>MCs por grupo de filtro</label>
+              <select id="tGroup"><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select>
+            </div>
+            <div>
+              <label>Cómo se avanza del filtro</label>
+              <select id="tAdv">
+                <option value="PUNTAJE">Puntaje (ranking al final)</option>
+                <option value="DECISION_POR_FILTRO">Decisión por grupo</option>
+              </select>
+            </div>
+          </div>
+          <label>Cuántos pasan por grupo (solo decisión por filtro)</label>
+          <select id="tPass"><option selected>1</option><option>2</option></select>
           <label>PIN (déjalo vacío y se genera)</label>
           <input id="tPin" placeholder="1234" />
           <button class="primary" id="crear">Crear borrador</button>
@@ -311,7 +328,7 @@
       const t = state.tournament;
       const people = (state.participants || []).map(p => `
         <div class="item">
-          <div><strong>${esc(p.artisticName)}</strong><br/><span>${esc(p.contact || "sin celular")}</span></div>
+          <div>${p.photoUrl ? `<img src="${esc(p.photoUrl)}" alt="" style="width:40px;height:40px;object-fit:cover;border-radius:8px;vertical-align:middle;margin-right:8px"/>` : ""}<strong>${esc(p.artisticName)}</strong><br/><span>${esc(p.contact || "sin celular")}</span></div>
           ${t.status === "INSCRIPCION" ? `<button class="danger" data-del="${p.id}">Quitar</button>` : ""}
         </div>`).join("");
       return `
@@ -320,6 +337,7 @@
           <span class="pill">${esc(statusLabel(t.status))}</span>
           <span class="pill">${esc(modeLabel(t.scoringMode))}</span>
           <span class="pill">${t.replicaCount} réplicas</span>
+          ${t.initialPhase === "FILTROS" ? `<span class="pill">Grupo de ${t.filterGroupSize || 2}</span><span class="pill">${esc(filterAdvLabel(t.filterAdvanceMode))}</span>` : ""}
           <p>${esc(t.venue)} · ${esc(t.dateIso)} · jueces ${t.judgeConnected}/${t.judgeCount}</p>
           <p>Celular para jueces: <strong>${esc(t.organizerPhone)}</strong> · PIN: <strong>${esc(t.pinDemo)}</strong></p>
           ${t.status === "BORRADOR" ? `<button class="primary" id="publicar">Publicar (abrir mesa)</button>` : ""}
@@ -333,11 +351,13 @@
         ${t.status === "INSCRIPCION" ? `
         <div class="card">
           <h2>Inscripción en mesa</h2>
-          <p>El cobro (Yape/efectivo) es fuera de la app. Acá solo anotas al MC.</p>
+          <p>El cobro (Yape/efectivo) es fuera de la app. Foto opcional.</p>
           <div class="row">
             <div><label>Nombre artístico</label><input id="mcName" placeholder="Jaze" /></div>
             <div><label>Celular (opcional)</label><input id="mcPhone" placeholder="999..." /></div>
           </div>
+          <label>Foto (opcional)</label>
+          <input id="mcPhoto" type="file" accept="image/*" />
           <button class="primary" id="inscribir">Inscribir</button>
         </div>` : ""}
         <div class="card"><h2>Inscritos (${(state.participants||[]).length})</h2><div class="list">${people || "<p>Nadie aún.</p>"}</div></div>`;
@@ -350,44 +370,59 @@
         const key = b.phase.type;
         (phases[key] ||= []).push(b);
       }
-      const blocks = Object.keys(phases).map(k => {
+      const order = (state.bracket.phases || []).slice().sort((a, b) => a.order - b.order).map(p => p.type);
+      const keys = order.filter(k => phases[k]).concat(Object.keys(phases).filter(k => !order.includes(k)));
+      const blocks = keys.map(k => {
         const items = phases[k].map(b => {
-          const a = b.mcA?.artisticName || "BYE";
-          const bname = b.mcB?.artisticName || "BYE";
+          const names = (b.mcs && b.mcs.length ? b.mcs.map(m => m.artisticName) : [b.mcA?.artisticName, b.mcB?.artisticName]).filter(Boolean).join(" · ") || "BYE";
           const st = b.battle.status;
-          const can = st === "PENDIENTE" && b.mcA && b.mcB;
+          const can = st === "PENDIENTE" && (b.mcs?.length >= 2 || (b.mcA && b.mcB));
           return `<div class="item" data-battle="${b.battle.id}">
-            <div><strong>${esc(a)}</strong> vs <strong>${esc(bname)}</strong><br/>
+            <div><strong>${esc(b.isFilterGroup ? "Grupo: " + names : names)}</strong><br/>
             <span class="pill">${esc(st)}</span>
-            ${b.battle.winnerId ? `<span class="pill">Gana ${esc((b.battle.winnerId===b.mcA?.id?a:bname))}</span>` : ""}
+            ${b.battle.winnerId ? `<span class="pill">Gana</span>` : ""}
+            ${(b.battle.passedIds||[]).length ? `<span class="pill">Pasan ${b.battle.passedIds.length}</span>` : ""}
             </div>
             ${can && t.status === "EN_CURSO" ? `<button class="primary" data-openb="${b.battle.id}">Abrir</button>` : ""}
           </div>`;
         }).join("");
         return `<div class="card"><h2>${esc(phaseLabel(k))}</h2>${items}</div>`;
       }).join("");
+      const rank = (state.bracket.filterRanking || []).map(r =>
+        `<div>${r.rank}. ${esc(r.artisticName)} · ${r.total}${r.advances ? " → pasa" : ""}</div>`
+      ).join("");
       return `<div class="card"><h1>Llave · ${esc(t.name)}</h1>
         <p>Solo organizador y jueces. PIN ${esc(t.pinDemo || "")} · jueces ${t.judgeConnected}/${t.judgeCount}</p>
+        ${t.initialPhase === "FILTROS" ? `<p>Filtros: grupo de ${t.filterGroupSize || 2} · ${esc(filterAdvLabel(t.filterAdvanceMode))}</p>` : ""}
         <button class="ghost" id="toDetail">Ficha</button>
-      </div>${blocks}`;
+      </div>
+      ${rank && t.filterAdvanceMode === "PUNTAJE" ? `<div class="card"><h2>Ranking de filtros</h2>${rank}</div>` : ""}
+      ${blocks}`;
     }
 
     function viewBattle() {
       const v = state.battle;
       const b = v.battle;
-      const last = b.currentReplica === v.tournamentReplicaCount || false;
-      const nRep = state.bracket?.tournament?.replicaCount || state.tournament?.replicaCount || "";
+      const nRep = v.replicaCount || state.bracket?.tournament?.replicaCount || state.tournament?.replicaCount || "";
       const clock = v.clock?.remainingS ?? 60;
       const missing = v.missingJudgeIds?.length || 0;
       const locked = v.scores.filter(s => s.replicaN === b.currentReplica).length;
-      return `
+      const mcs = v.mcs && v.mcs.length ? v.mcs : [v.mcA, v.mcB].filter(Boolean);
+      let groupBlock;
+      if (v.isFilterGroup) {
+        groupBlock = `
+        <div class="card">${mcs.map(m => `<p><strong>${esc(m.artisticName)}</strong> · ${v.totalsByMc?.[m.id] ?? 0}</p>`).join("")}</div>
         <div class="card">
-          <h1>${esc(phaseLabel(v.phase.type))}</h1>
-          <div class="clock">${clock}s</div>
-          <p>Réplica ${b.currentReplica} de ${esc(nRep)} · votos ${locked}/${v.judges.length} · faltan ${missing}</p>
-          <button class="primary" id="play">Reloj</button>
-          <button class="ghost" id="pause">Pausa</button>
-        </div>
+          ${v.filterAdvanceMode === "DECISION_POR_FILTRO" && v.needsOrganizerTiebreak
+            ? mcs.map(m => `<button class="gold" data-pass="${m.id}">Pasa ${esc(m.artisticName)}</button>`).join("")
+            : ""}
+          ${v.filterAdvanceMode === "DECISION_POR_FILTRO" && v.suggestedPassIds?.length && !v.needsOrganizerTiebreak
+            ? `<button class="primary" id="confirmarFiltro">Confirmar quién pasa</button>` : ""}
+          ${v.filterAdvanceMode === "PUNTAJE" && missing === 0 && v.scores.length
+            ? `<button class="primary" id="confirmarFiltro">Cerrar grupo (ranking al final)</button>` : ""}
+        </div>`;
+      } else {
+        groupBlock = `
         <div class="card vs">
           <div class="mc ${b.winnerId===v.mcA?.id?"win":""}"><h2>${esc(v.mcA?.artisticName)}</h2><div class="votes">${b.replicaWinsA}</div></div>
           <div>VS</div>
@@ -398,6 +433,18 @@
             <button class="gold" data-pick="${v.mcA.id}">Gana ${esc(v.mcA.artisticName)}</button>
             <button class="gold" data-pick="${v.mcB.id}">Gana ${esc(v.mcB.artisticName)}</button>` : ""}
           ${v.suggestedWinnerId && !v.needsOrganizerTiebreak ? `<button class="primary" id="confirmar">Confirmar ganador</button>` : ""}
+        </div>`;
+      }
+      return `
+        <div class="card">
+          <h1>${esc(v.isFilterGroup ? "Grupo de filtros" : phaseLabel(v.phase.type))}</h1>
+          <div class="clock">${clock}s</div>
+          <p>${v.isFilterGroup ? "Grupo" : "Réplica " + b.currentReplica + " de " + nRep} · votos ${locked}/${v.judges.length} · faltan ${missing}</p>
+          <button class="primary" id="play">Reloj</button>
+          <button class="ghost" id="pause">Pausa</button>
+        </div>
+        ${groupBlock}
+        <div class="card">
           <button class="danger" id="anular">Anular batalla</button>
           <button class="ghost" id="verLlave">Volver a la llave</button>
         </div>`;
@@ -414,6 +461,22 @@
       const last = b.currentReplica >= (t?.replicaCount || 99);
       const already = v.scores.some(s => s.judgeId === state.me.judge.id && s.replicaN === b.currentReplica);
       const numeric = mode === "NUMERICO";
+      const mcs = v.mcs && v.mcs.length ? v.mcs : [v.mcA, v.mcB].filter(Boolean);
+      if (v.isFilterGroup && v.filterAdvanceMode === "PUNTAJE") {
+        return `<div class="card"><h1>Grupo de filtros · puntaje</h1>
+          <p>${mcs.map(m => esc(m.artisticName)).join(" · ")}</p>
+          ${already ? "<div class='ok'>Voto cerrado.</div>" : mcs.map(m => `<label>${esc(m.artisticName)} 0–10</label><input class="fs" data-mc="${m.id}" type="number" min="0" max="10" step="0.5" value="8" />`).join("")}
+          ${already ? "" : `<button class="primary" id="votarFiltroPuntaje">Cerrar puntaje</button>`}
+        </div>`;
+      }
+      if (v.isFilterGroup) {
+        const n = t?.filterPassCount || 1;
+        return `<div class="card"><h1>Grupo de filtros · decisión</h1>
+          <p>Marca quién pasa (pasan ${n}).</p>
+          ${already ? "<div class='ok'>Voto cerrado.</div>" : mcs.map(m => `<label><input type="checkbox" class="fp" value="${m.id}"/> ${esc(m.artisticName)}</label><br/>`).join("")}
+          ${already ? "" : `<button class="primary" id="votarFiltroPass">Cerrar decisión</button>`}
+        </div>`;
+      }
       return `
         <div class="card">
           <h1>Réplica ${b.currentReplica} / ${t.replicaCount}</h1>
@@ -444,7 +507,16 @@
           state.orgName = $("#orgName").value;
           state.orgPhone = $("#orgPhone").value;
           const r = await api("/api/auth/request-otp", { method: "POST", body: { phone: state.orgPhone, name: state.orgName } });
-          state.otp = r.demoOtp; state.phone = r.phoneE164; state.notice = "Código demo: " + r.demoOtp; render();
+          state.otp = r.demoOtp; state.phone = r.phoneE164; state.notice = "Código demo: " + r.demoOtp;
+          const otpEl = $("#orgOtp");
+          if (otpEl) otpEl.value = r.demoOtp;
+          const nameEl = $("#orgName");
+          const phoneEl = $("#orgPhone");
+          if (nameEl) nameEl.value = state.orgName;
+          if (phoneEl) phoneEl.value = state.orgPhone;
+          document.querySelectorAll("#app > .ok, #app > .err").forEach(n => n.remove());
+          $("#app").insertAdjacentHTML("afterbegin", `<div class="ok">${esc(state.notice)}</div>`);
+          state.notice = "";
         } catch (e) { state.error = e.message; render(); }
       });
       on("entrarOrg", async () => {
@@ -475,6 +547,9 @@
             scoringMode: $("#tMode").value, replicaCount: Number($("#tRep").value),
             judgeCount: Number($("#tJudges").value), initialPhase: $("#tPhase").value,
             bracketSize: Number($("#tSize").value), pin: $("#tPin").value || null,
+            filterGroupSize: Number($("#tGroup")?.value || 2),
+            filterAdvanceMode: $("#tAdv")?.value || "PUNTAJE",
+            filterPassCount: Number($("#tPass")?.value || 1),
           };
           const t = await api("/api/tournaments", { method: "POST", body });
           state.tournament = t; state.participants = []; state.view = "detail"; connectWs(t.id); render();
@@ -488,7 +563,17 @@
       on("cerrarT", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/close`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
       on("inscribir", async () => {
         try {
-          const r = await api(`/api/tournaments/${state.tournament.id}/participants`, { method: "POST", body: { artisticName: $("#mcName").value, contact: $("#mcPhone").value || null } });
+          const file = $("#mcPhoto")?.files?.[0];
+          let photoBase64 = null;
+          if (file) {
+            photoBase64 = await new Promise((resolve, reject) => {
+              const fr = new FileReader();
+              fr.onload = () => resolve(String(fr.result).split(",")[1]);
+              fr.onerror = reject;
+              fr.readAsDataURL(file);
+            });
+          }
+          const r = await api(`/api/tournaments/${state.tournament.id}/participants`, { method: "POST", body: { artisticName: $("#mcName").value, contact: $("#mcPhone").value || null, photoBase64 } });
           if (r.warning) state.notice = r.warning.warning;
           state.participants = await api(`/api/tournaments/${state.tournament.id}/participants`);
           render();
@@ -506,6 +591,29 @@
         const reason = prompt("Motivo de anulación");
         if (!reason) return;
         try { state.battle = await api(`/api/battles/${state.battle.battle.id}/annul`, { method: "POST", body: { reason } }); await loadBracket(state.battle.battle.tournamentId); } catch (e) { state.error = e.message; render(); }
+      });
+      on("confirmarFiltro", async () => {
+        try {
+          const body = state.battle.filterAdvanceMode === "DECISION_POR_FILTRO"
+            ? { passIds: state.battle.suggestedPassIds } : {};
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/confirm`, { method: "POST", body });
+          await loadBracket(state.battle.battle.tournamentId);
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("votarFiltroPuntaje", async () => {
+        try {
+          const scoresByMc = {};
+          document.querySelectorAll(".fs").forEach(el => { scoresByMc[el.getAttribute("data-mc")] = Number(el.value); });
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/scores`, { method: "POST", body: { replicaN: 1, scoresByMc } });
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("votarFiltroPass", async () => {
+        try {
+          const passIds = [...document.querySelectorAll(".fp:checked")].map(el => el.value);
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/scores`, { method: "POST", body: { replicaN: 1, passIds } });
+          render();
+        } catch (e) { state.error = e.message; render(); }
       });
       on("votarNum", async () => {
         try {
@@ -537,6 +645,12 @@
       document.querySelectorAll("[data-battle]").forEach(el => el.onclick = async () => {
         state.battle = await api("/api/battles/" + el.getAttribute("data-battle"));
         state.view = "battle"; render();
+      });
+      document.querySelectorAll("[data-pass]").forEach(el => el.onclick = async () => {
+        try {
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/confirm`, { method: "POST", body: { passIds: [el.getAttribute("data-pass")] } });
+          await loadBracket(state.battle.battle.tournamentId);
+        } catch (e) { state.error = e.message; render(); }
       });
       document.querySelectorAll("[data-pick]").forEach(el => el.onclick = async () => {
         try {

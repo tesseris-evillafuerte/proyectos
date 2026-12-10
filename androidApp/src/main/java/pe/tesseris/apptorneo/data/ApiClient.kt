@@ -41,6 +41,10 @@ class ApiClient(private val session: SessionStore) {
     suspend fun me(): MeOut = get("/api/me")
     suspend fun tournaments(): List<TournamentPublic> = get("/api/tournaments")
     suspend fun create(body: CreateTournamentIn): TournamentPublic = post("/api/tournaments", json.encodeToString(body))
+    suspend fun patch(id: String, body: PatchTournamentIn): TournamentPublic =
+        withContext(Dispatchers.IO) {
+            parse(execute(request("/api/tournaments/$id", "PATCH", json.encodeToString(body))))
+        }
     suspend fun seedDemo(): TournamentPublic = post("/api/tournaments/demo", json.encodeToString(EmptyBody()))
     suspend fun tournament(id: String): TournamentPublic = get("/api/tournaments/$id")
     suspend fun publish(id: String): TournamentPublic = post("/api/tournaments/$id/publish", json.encodeToString(EmptyBody()))
@@ -49,8 +53,8 @@ class ApiClient(private val session: SessionStore) {
     suspend fun start(id: String): TournamentPublic = post("/api/tournaments/$id/start", json.encodeToString(EmptyBody()))
     suspend fun close(id: String): TournamentPublic = post("/api/tournaments/$id/close", json.encodeToString(EmptyBody()))
     suspend fun participants(id: String): List<Participant> = get("/api/tournaments/$id/participants")
-    suspend fun addParticipant(id: String, name: String, contact: String?): AddParticipantOut =
-        post("/api/tournaments/$id/participants", json.encodeToString(ParticipantIn(name, contact)))
+    suspend fun addParticipant(id: String, name: String, contact: String?, photoBase64: String? = null): AddParticipantOut =
+        post("/api/tournaments/$id/participants", json.encodeToString(ParticipantIn(name, contact, photoBase64)))
     suspend fun removeParticipant(tid: String, pid: String) = delete("/api/tournaments/$tid/participants/$pid")
     suspend fun bracket(id: String): BracketView = get("/api/tournaments/$id/bracket")
     suspend fun battle(id: String): BattleView = get("/api/battles/$id")
@@ -58,8 +62,8 @@ class ApiClient(private val session: SessionStore) {
     suspend fun clockStart(id: String): BattleView = post("/api/battles/$id/clock/start", json.encodeToString(EmptyBody()))
     suspend fun clockPause(id: String): BattleView = post("/api/battles/$id/clock/pause", json.encodeToString(EmptyBody()))
     suspend fun score(id: String, body: ScoreIn): BattleView = post("/api/battles/$id/scores", json.encodeToString(body))
-    suspend fun confirm(id: String, winnerId: String? = null): BattleView =
-        post("/api/battles/$id/confirm", json.encodeToString(ConfirmWinnerIn(winnerId)))
+    suspend fun confirm(id: String, winnerId: String? = null, passIds: List<String>? = null): BattleView =
+        post("/api/battles/$id/confirm", json.encodeToString(ConfirmWinnerIn(winnerId, passIds)))
     suspend fun annul(id: String, reason: String): BattleView =
         post("/api/battles/$id/annul", json.encodeToString(AnnulIn(reason)))
     suspend fun live(): BattleView? = getOrNull("/api/live")
@@ -90,6 +94,7 @@ class ApiClient(private val session: SessionStore) {
         val rb = body?.toRequestBody(media)
         when (method) {
             "POST" -> b.post(rb ?: ByteArray(0).toRequestBody(null))
+            "PATCH" -> b.patch(rb ?: ByteArray(0).toRequestBody(null))
             "DELETE" -> b.delete()
             else -> b.get()
         }
