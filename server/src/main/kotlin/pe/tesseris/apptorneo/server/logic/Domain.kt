@@ -110,6 +110,12 @@ object Phases {
         PhaseType.SEMIS -> "Semis"
         PhaseType.FINAL -> "Final"
     }
+
+    fun isFiltros(type: PhaseType) = type == PhaseType.FILTROS
+
+    fun unitSingular(type: PhaseType) = if (isFiltros(type)) "grupo" else "llave"
+
+    fun unitPlural(type: PhaseType) = if (isFiltros(type)) "grupos" else "llaves"
 }
 
 object PhaseConfigs {

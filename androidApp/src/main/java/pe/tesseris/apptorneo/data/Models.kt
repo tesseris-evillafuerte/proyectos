@@ -280,6 +280,23 @@ fun phaseEs(type: String) = when (type) {
     else -> type
 }
 
+fun isFiltros(type: String) = type.equals("FILTROS", ignoreCase = true)
+
+fun unitSingular(type: String) = if (isFiltros(type)) "grupo" else "llave"
+
+fun unitPlural(type: String) = if (isFiltros(type)) "grupos" else "llaves"
+
+fun unitTitle(type: String, index: Int) = if (isFiltros(type)) "Grupo $index" else "Llave $index"
+
+fun sizeLine(type: String, size: Int, advance: Int, selection: String) =
+    "${if (isFiltros(type)) "Grupos" else "Llaves"} de $size · pasan $advance · ${selectionEs(selection)}"
+
+fun unitNotOpen(type: String) =
+    if (isFiltros(type)) "Este grupo no está abierto." else "Esta llave no está abierta."
+
+fun unitPendingOpen(type: String) =
+    if (isFiltros(type)) "El organizador todavía no abre este grupo." else "El organizador todavía no abre esta llave."
+
 fun modeEs(mode: String) = if (mode == "NUMERICO") "Puntaje 0–10" else "Ganador directo"
 
 fun filterAdvanceEs(mode: String) = if (mode == "DECISION_POR_FILTRO" || mode == "SELECCION_DIRECTA") "Selección directa" else "Puntaje"

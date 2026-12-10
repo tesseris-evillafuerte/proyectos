@@ -646,17 +646,17 @@ class AppService(
                 panel.all { j -> sc.any { it.judgeId == j.id } }
             }
         ) {
-            throw ApiException(409, "Todavía faltan votos de los jueces en este grupo.", "need_votes")
+            throw ApiException(409, "Todavía faltan votos de los jueces en ${if (Phases.isFiltros(view.phase.type)) "este grupo" else "esta llave"}.", "need_votes")
         }
         val passed = when {
             view.needsOrganizerTiebreak -> {
-                val pick = body.passIds ?: throw ApiException(400, "Empate en el grupo: elige tú quién pasa.", "need_tiebreak")
+                val pick = body.passIds ?: throw ApiException(400, "Empate en ${if (Phases.isFiltros(view.phase.type)) "el grupo" else "la llave"}: elige tú quién pasa.", "need_tiebreak")
                 if (pick.any { it !in b.memberIds() }) throw ApiException(400, "MC inválido.", "bad_pass")
                 pick
             }
             body.passIds != null && body.passIds.isNotEmpty() -> {
                 if (view.suggestedPassIds.isNotEmpty() && body.passIds.toSet() != view.suggestedPassIds.toSet()) {
-                    throw ApiException(400, "El acta ya tiene quién pasa. Confirma o anula el grupo.", "locked_pass")
+                    throw ApiException(400, "El acta ya tiene quién pasa. Confirma o anula ${if (Phases.isFiltros(view.phase.type)) "el grupo" else "la llave"}.", "locked_pass")
                 }
                 body.passIds
             }
@@ -881,9 +881,9 @@ class AppService(
         val configs = PhaseConfigs.resolve(body)
         if (configs.isEmpty()) throw ApiException(400, "Elige al menos una fase.", "no_phases")
         configs.forEach { cfg ->
-            if (cfg.groupSize !in 2..8) throw ApiException(400, "El tamaño de grupo va de 2 a 8 MCs.", "bad_group")
+            if (cfg.groupSize !in 2..8) throw ApiException(400, "El tamaño de ${Phases.unitSingular(cfg.type)} va de 2 a 8 MCs.", "bad_group")
             if (cfg.advanceCount < 1 || cfg.advanceCount >= cfg.groupSize) {
-                throw ApiException(400, "Cuántos pasan debe ser al menos 1 y menor que el tamaño del grupo.", "bad_pass_count")
+                throw ApiException(400, "Cuántos pasan debe ser al menos 1 y menor que el tamaño de ${if (Phases.isFiltros(cfg.type)) "el grupo" else "la llave"}.", "bad_pass_count")
             }
             if (cfg.replicaCount !in 1..6) throw ApiException(400, "Las réplicas van de 1 a 6.", "bad_replicas")
         }

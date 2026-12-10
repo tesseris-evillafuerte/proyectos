@@ -1,10 +1,18 @@
 package pe.tesseris.apptorneo.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.MediaStore
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,10 +70,17 @@ import kotlinx.coroutines.withContext
 import pe.tesseris.apptorneo.data.CreateTournamentIn
 import pe.tesseris.apptorneo.data.Participant
 import pe.tesseris.apptorneo.data.PhaseConfig
+import pe.tesseris.apptorneo.data.isFiltros
 import pe.tesseris.apptorneo.data.phaseEs
 import pe.tesseris.apptorneo.data.selectionEs
+import pe.tesseris.apptorneo.data.sizeLine
 import pe.tesseris.apptorneo.data.statusEs
+import pe.tesseris.apptorneo.data.unitNotOpen
+import pe.tesseris.apptorneo.data.unitPlural
+import pe.tesseris.apptorneo.data.unitSingular
+import pe.tesseris.apptorneo.data.unitTitle
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.URL
 
 @Composable
@@ -233,7 +248,7 @@ private fun Create(vm: TorneoViewModel) {
                 }
             }
             if (d.enabled) {
-                Select("MCs por grupo", d.groupSize, listOf("2", "3", "4", "5", "6").map { it to it }) {
+                Select(if (isFiltros(d.type)) "MCs por grupo" else "MCs por llave", d.groupSize, listOf("2", "3", "4", "5", "6").map { it to it }) {
                     val g = it.toInt()
                     val adv = d.advance.toInt().coerceAtMost(g - 1).coerceAtLeast(1)
                     drafts = drafts.toMutableList().also { list -> list[idx] = d.copy(groupSize = it, advance = adv.toString()) }
@@ -290,7 +305,7 @@ private fun TournamentHome(vm: TorneoViewModel, state: UiState) {
         val phaseId = state.bracket?.phases?.firstOrNull { it.type == ph.type }?.id
         CardBox(onClick = { if (phaseId != null) vm.openPhase(phaseId) }) {
             Text(phaseEs(ph.type), style = MaterialTheme.typography.titleLarge)
-            Text("Grupos de ${ph.groupSize} · pasan ${ph.advanceCount} · ${selectionEs(ph.selectionType)}", color = Muted)
+            Text(sizeLine(ph.type, ph.groupSize, ph.advanceCount, ph.selectionType), color = Muted)
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -307,19 +322,54 @@ private fun Inscriptions(vm: TorneoViewModel, state: UiState) {
         var c by remember { mutableStateOf("") }
         var photo by remember { mutableStateOf<String?>(null) }
         val ctx = LocalContext.current
-        val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri == null) return@rememberLauncherForActivityResult
-            photo = ctx.contentResolver.openInputStream(uri)?.use { input ->
-                val bmp = BitmapFactory.decodeStream(input) ?: return@rememberLauncherForActivityResult
-                val scaled = Bitmap.createScaledBitmap(bmp, 480, (480f * bmp.height / bmp.width).toInt().coerceAtLeast(1), true)
-                val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
-                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        val cameraUri = remember { mutableStateOf<Uri?>(null) }
+        val photoChooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+            val uri = result.data?.data
+                ?: result.data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                ?: cameraUri.value
+            if (uri != null) photo = encodePhoto(ctx, uri)
+        }
+        lateinit var openChooser: () -> Unit
+        val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { openChooser() }
+        openChooser = {
+            val dir = File(ctx.cacheDir, "photos").apply { mkdirs() }
+            val file = File.createTempFile("mc_", ".jpg", dir)
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.photos", file)
+            cameraUri.value = uri
+            val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            ctx.packageManager.queryIntentActivities(camera, PackageManager.MATCH_DEFAULT_ONLY).forEach {
+                ctx.grantUriPermission(
+                    it.activityInfo.packageName,
+                    uri,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val gallery = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            val pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply { type = "image/*" }
+            val chooser = Intent.createChooser(gallery, "Foto").apply {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera, pick))
+            }
+            photoChooser.launch(chooser)
         }
         OutlinedTextField(n, { n = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Nombre artístico") })
         OutlinedTextField(c, { c = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Celular (opcional)") })
-        OutlinedButton(onClick = { picker.launch("image/*") }) { Text(if (photo == null) "Foto opcional" else "Foto lista") }
+        OutlinedButton(
+            onClick = {
+                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    camPerm.launch(Manifest.permission.CAMERA)
+                } else {
+                    openChooser()
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (photo == null) "Foto: cámara o archivo" else "Foto lista") }
         Button(onClick = { vm.addMc(n, c.ifBlank { null }, photo); n = ""; c = ""; photo = null }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Agregar") }
         Spacer(Modifier.height(12.dp))
     }
@@ -344,14 +394,16 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
     val br = state.bracket ?: return
     val ph = br.phases.firstOrNull { it.id == state.selectedPhaseId } ?: br.phases.firstOrNull()
     TextButton(onClick = { vm.go(Dest.Home) }) { Text("Volver") }
-    Text(phaseEs(ph?.type ?: ""), style = MaterialTheme.typography.headlineLarge)
-    if (ph != null) Text("Grupos de ${ph.groupSize} · pasan ${ph.advanceCount} · ${selectionEs(ph.selectionType)}", color = Muted)
+    val phaseType = ph?.type ?: ""
+    Text(phaseEs(phaseType), style = MaterialTheme.typography.headlineLarge)
+    if (ph != null) Text(sizeLine(ph.type, ph.groupSize, ph.advanceCount, ph.selectionType), color = Muted)
     Spacer(Modifier.height(12.dp))
     val groups = br.battles.filter { ph == null || it.phase.id == ph.id }
-    if (groups.isEmpty()) Text("Todavía no hay grupos. Cierra la inscripción o termina la fase anterior.", color = Muted)
-    groups.forEach { b ->
+    if (groups.isEmpty()) Text("Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.", color = Muted)
+    groups.forEachIndexed { i, b ->
             val members = if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)
             CardBox {
+                Text(unitTitle(phaseType, i + 1), style = MaterialTheme.typography.titleLarge)
                 if (members.isEmpty()) Text("BYE", color = Muted)
                 members.forEach { mc ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -401,7 +453,7 @@ private fun BattleOrg(vm: TorneoViewModel, state: UiState) {
                 Button(onClick = { vm.confirm(passIds = v.suggestedPassIds) }, colors = pinkBtn()) { Text("Confirmar quién pasa") }
             }
         } else if (v.missingJudgeIds.isEmpty() && v.scores.isNotEmpty()) {
-            Button(onClick = { vm.confirm() }, colors = pinkBtn()) { Text("Cerrar grupo") }
+            Button(onClick = { vm.confirm() }, colors = pinkBtn()) { Text("Cerrar ${unitSingular(v.phase.type)}") }
         }
     } else {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -426,16 +478,13 @@ private fun BattleOrg(vm: TorneoViewModel, state: UiState) {
     var reason by remember { mutableStateOf("Error de mesa") }
     OutlinedTextField(reason, { reason = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Motivo si anulas") })
     OutlinedButton(onClick = { vm.annul(reason) }) { Text("Anular batalla") }
-    TextButton(onClick = { vm.go(Dest.Bracket) }) { Text("Volver a grupos") }
+    TextButton(onClick = { vm.go(Dest.Bracket) }) { Text("Volver a ${unitPlural(v.phase.type)}") }
 }
 
 @Composable
 private fun JudgeGroups(vm: TorneoViewModel, state: UiState) {
     val t = state.tournament ?: state.me?.tournament
     val br = state.bracket
-    Text("Grupos", style = MaterialTheme.typography.headlineLarge)
-    if (t != null) Text(t.name, color = Muted)
-    Spacer(Modifier.height(12.dp))
     val groups = br?.battles?.let { battles ->
         val live = battles.filter { it.battle.status == "ABIERTA" }
         val pending = battles.filter { it.battle.status == "PENDIENTE" }
@@ -445,12 +494,17 @@ private fun JudgeGroups(vm: TorneoViewModel, state: UiState) {
             else -> battles
         }
     }.orEmpty()
+    val phaseType = groups.firstOrNull()?.phase?.type ?: br?.phases?.firstOrNull()?.type.orEmpty()
+    Text(if (isFiltros(phaseType)) "Grupos" else "Llaves", style = MaterialTheme.typography.headlineLarge)
+    if (t != null) Text(t.name, color = Muted)
+    Spacer(Modifier.height(12.dp))
     if (groups.isEmpty()) {
-        Text("Todavía no hay grupos.", color = Muted)
+        Text("Todavía no hay ${unitPlural(phaseType)}.", color = Muted)
     } else {
-        groups.forEach { b ->
+        groups.forEachIndexed { i, b ->
             val members = if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)
             CardBox(onClick = { vm.openJudgeGroup(b.battle.id) }) {
+                Text(unitTitle(b.phase.type, i + 1), style = MaterialTheme.typography.titleLarge)
                 if (members.isEmpty()) Text("BYE", color = Muted)
                 members.forEach { mc ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -469,11 +523,12 @@ private fun JudgeGroups(vm: TorneoViewModel, state: UiState) {
 private fun Judge(vm: TorneoViewModel, state: UiState) {
     val t = state.me?.tournament
     val v = state.battle
-    TextButton(onClick = vm::loadJudgeGroups) { Text("Grupos") }
+    val phaseType = v?.phase?.type.orEmpty()
+    TextButton(onClick = vm::loadJudgeGroups) { Text(if (isFiltros(phaseType) || phaseType.isBlank()) "Grupos" else "Llaves") }
     Text("Juez ${state.me?.judge?.alias ?: ""}", style = MaterialTheme.typography.headlineLarge)
     Text(t?.name ?: "", color = Muted)
     if (v == null) {
-        Text("Este grupo no está abierto.", color = Muted)
+        Text(unitNotOpen(phaseType), color = Muted)
         return
     }
     val last = v.battle.currentReplica >= v.replicaCount
@@ -534,6 +589,17 @@ private val AvatarPalette = listOf(
 private fun avatarColor(key: String): Color {
     val h = key.hashCode()
     return AvatarPalette[kotlin.math.abs(h) % AvatarPalette.size]
+}
+
+private fun encodePhoto(ctx: android.content.Context, uri: Uri): String? {
+    return ctx.contentResolver.openInputStream(uri)?.use { input ->
+        val bmp = BitmapFactory.decodeStream(input) ?: return@use null
+        val h = (480f * bmp.height / bmp.width).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(bmp, 480, h, true)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
 }
 
 @Composable

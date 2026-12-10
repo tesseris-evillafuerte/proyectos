@@ -21,6 +21,7 @@ import pe.tesseris.apptorneo.data.Participant
 import pe.tesseris.apptorneo.data.ScoreIn
 import pe.tesseris.apptorneo.data.SessionStore
 import pe.tesseris.apptorneo.data.TournamentPublic
+import pe.tesseris.apptorneo.data.unitPendingOpen
 
 enum class Dest {
     Welcome, OrgLogin, JudgeJoin, OrgHub, Create, Tournaments, Home, Inscriptions, Bracket, Battle, JudgeGroups, Judge
@@ -241,7 +242,7 @@ class TorneoViewModel(
         if (b.battle.status == "ABIERTA") {
             _state.update { it.copy(battle = b, dest = Dest.Judge) }
         } else {
-            _state.update { it.copy(battle = b, dest = Dest.JudgeGroups, notice = if (b.battle.status == "PENDIENTE") "El organizador todavía no abre este grupo." else null) }
+            _state.update { it.copy(battle = b, dest = Dest.JudgeGroups, notice = if (b.battle.status == "PENDIENTE") unitPendingOpen(b.phase.type) else null) }
         }
     }
 

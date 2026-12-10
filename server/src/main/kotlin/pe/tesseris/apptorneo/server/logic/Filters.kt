@@ -47,7 +47,7 @@ object FilterEngine {
                     throw ApiException(400, "En puntaje no se elige quién pasa: se puntúa a todos.", "wrong_filter")
                 }
                 if (members.any { it !in scoresByMc }) {
-                    throw ApiException(400, "Puntúa a todos los MCs del grupo (0 a 10).", "need_scores")
+                    throw ApiException(400, "Puntúa a todos los MCs de ${if (Phases.isFiltros(phase.type)) "este grupo" else "esta llave"} (0 a 10).", "need_scores")
                 }
                 if (scoresByMc.values.any { it !in 0.0..10.0 }) {
                     throw ApiException(400, "El puntaje va de 0 a 10.", "bad_score")
@@ -65,13 +65,13 @@ object FilterEngine {
                 }
                 val n = passTarget(phase, members.size)
                 if (passIds.isEmpty()) {
-                    throw ApiException(400, "Marca quién pasa de este grupo.", "need_pass")
+                    throw ApiException(400, "Marca quién pasa de ${if (Phases.isFiltros(phase.type)) "este grupo" else "esta llave"}.", "need_pass")
                 }
                 if (passIds.any { it !in members }) {
-                    throw ApiException(400, "Elegiste un MC que no está en este grupo.", "bad_pass")
+                    throw ApiException(400, "Elegiste un MC que no está en ${if (Phases.isFiltros(phase.type)) "este grupo" else "esta llave"}.", "bad_pass")
                 }
                 if (passIds.size != n && members.size > n) {
-                    throw ApiException(400, "En esta fase pasan $n por grupo.", "pass_count")
+                    throw ApiException(400, "En esta fase pasan $n por ${Phases.unitSingular(phase.type)}.", "pass_count")
                 }
                 if (passIds.size >= members.size && members.size > 1) {
                     throw ApiException(400, "Tiene que quedar al menos uno fuera.", "all_pass")

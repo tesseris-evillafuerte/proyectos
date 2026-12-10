@@ -59,6 +59,7 @@
     .row-person + .row-person { border-top: 1px solid var(--line); }
     .card-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
     .row-person .danger { flex-shrink: 0; margin: 0; }
+    #mcPhotoHint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
     .vs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; text-align: center; }
     .mc { background: #fff; border-radius: 14px; padding: 16px; border: 1px solid var(--line); }
     .mc.win { border-color: var(--text); }
@@ -130,6 +131,16 @@
     function selLabel(s) {
       return (s === "SELECCION_DIRECTA" || s === "DECISION_POR_FILTRO") ? "Selección directa" : "Puntaje";
     }
+    function isFiltros(type) { return type === "FILTROS"; }
+    function unitSingular(type) { return isFiltros(type) ? "grupo" : "llave"; }
+    function unitPlural(type) { return isFiltros(type) ? "grupos" : "llaves"; }
+    function unitTitle(type, i) { return isFiltros(type) ? `Grupo ${i}` : `Llave ${i}`; }
+    function sizeLine(type, size, advance, sel) {
+      return `${isFiltros(type) ? "Grupos" : "Llaves"} de ${size} · pasan ${advance} · ${selLabel(sel)}`;
+    }
+    function unitNotOpen(type) { return isFiltros(type) ? "Este grupo no está abierto." : "Esta llave no está abierta."; }
+    function unitPendingOpen(type) { return isFiltros(type) ? "El organizador todavía no abre este grupo." : "El organizador todavía no abre esta llave."; }
+    let pendingPhotoFile = null;
     const AVATAR_PALETTE = ["#5B8A72", "#6B6E9B", "#B07A4A", "#8A5B6A", "#4A7A8A", "#8A7A4A", "#6A5B8A", "#5B7A5B"];
     function avatarColor(key) {
       let h = 0;
@@ -377,17 +388,18 @@
       const live = battles.filter(b => b.battle.status === "ABIERTA");
       const pending = battles.filter(b => b.battle.status === "PENDIENTE");
       const groups = live.length ? live : (pending.length ? pending : battles);
-      const items = groups.map(b => {
+      const phaseType = groups[0]?.phase?.type || state.bracket?.phases?.[0]?.type || "FILTROS";
+      const items = groups.map((b, i) => {
         const members = (b.mcs && b.mcs.length ? b.mcs : [b.mcA, b.mcB].filter(Boolean));
         const rows = members.length ? members.map(m => personRow(m)).join("") : `<p>BYE</p>`;
-        return `<div class="card" data-judge-group="${b.battle.id}">${rows}</div>`;
+        return `<div class="card" data-judge-group="${b.battle.id}"><h2>${esc(unitTitle(b.phase?.type || phaseType, i + 1))}</h2>${rows}</div>`;
       }).join("");
       return `
         <div class="card">
-          <h1>Grupos</h1>
+          <h1>${isFiltros(phaseType) ? "Grupos" : "Llaves"}</h1>
           <p>${esc(t?.name || "")}</p>
         </div>
-        <div class="list">${items || "<p>Todavía no hay grupos.</p>"}</div>`;
+        <div class="list">${items || `<p>Todavía no hay ${unitPlural(phaseType)}.</p>`}</div>`;
     }
 
     function viewCreate() {
@@ -395,7 +407,7 @@
         <div class="card">
           <label><input type="checkbox" class="phOn" data-i="${i}" checked /> ${esc(phaseLabel(p.type))}</label>
           <div class="row">
-            <div><label>MCs por grupo</label>
+            <div><label>${isFiltros(p.type) ? "MCs por grupo" : "MCs por llave"}</label>
               <select class="phGroup" data-i="${i}">${[2,3,4,5,6].map(n => `<option ${n===p.groupSize?"selected":""}>${n}</option>`).join("")}</select></div>
             <div><label>Cuántos pasan</label>
               <select class="phAdv" data-i="${i}">${Array.from({length: p.groupSize-1}, (_,k)=>k+1).map(n => `<option ${n===p.advanceCount?"selected":""}>${n}</option>`).join("")}</select></div>
@@ -423,7 +435,7 @@
       const phases = (t.phasesConfig || []).filter(p => p.enabled);
       const phaseCards = phases.map(p => {
         const id = (state.bracket?.phases || []).find(x => x.type === p.type)?.id || "";
-        return `<button class="choice" data-phase="${id}" ${id ? "" : "disabled"}>${esc(phaseLabel(p.type))}<br/><span style="font-size:14px;font-weight:400;color:var(--muted)">Grupos de ${p.groupSize} · pasan ${p.advanceCount} · ${esc(selLabel(p.selectionType))}</span></button>`;
+        return `<button class="choice" data-phase="${id}" ${id ? "" : "disabled"}>${esc(phaseLabel(p.type))}<br/><span style="font-size:14px;font-weight:400;color:var(--muted)">${esc(sizeLine(p.type, p.groupSize, p.advanceCount, p.selectionType))}</span></button>`;
       }).join("");
       return `
         <button class="ghost" id="volverLista">Volver</button>
@@ -451,7 +463,14 @@
         <div class="card">
           <label>Nombre artístico</label><input id="mcName" />
           <label>Celular (opcional)</label><input id="mcPhone" />
-          <label>Foto (opcional)</label><input id="mcPhoto" type="file" accept="image/*" />
+          <label>Foto (opcional)</label>
+          <div class="row">
+            <button type="button" class="ghost" id="mcPhotoCam">Cámara</button>
+            <button type="button" class="ghost" id="mcPhotoFile">Archivo</button>
+          </div>
+          <input id="mcPhotoCapture" type="file" accept="image/*" capture="environment" class="hidden" />
+          <input id="mcPhoto" type="file" accept="image/*" class="hidden" />
+          <p id="mcPhotoHint">${pendingPhotoFile ? "Foto lista: " + esc(pendingPhotoFile.name) : "Cámara o un archivo"}</p>
           <button class="primary" id="inscribir">Agregar</button>
         </div>` : ""}
         ${people}`;
@@ -460,19 +479,20 @@
     function viewPhase() {
       const ph = (state.bracket?.phases || []).find(p => p.id === state.selectedPhaseId) || (state.bracket?.phases || [])[0];
       const groups = (state.bracket?.battles || []).filter(b => !ph || b.phase.id === ph.id);
-      const items = groups.map(b => {
+      const phaseType = ph?.type || "";
+      const items = groups.map((b, i) => {
         const members = (b.mcs && b.mcs.length ? b.mcs : [b.mcA, b.mcB].filter(Boolean));
         const can = b.battle.status === "PENDIENTE" && members.length >= 2 && state.bracket.tournament.status === "EN_CURSO";
         const rows = members.length ? members.map(m => personRow(m)).join("") : `<p>BYE</p>`;
         const action = can
           ? `<button class="primary" data-openb="${b.battle.id}">Abrir</button>`
           : `<button class="ghost" data-battle="${b.battle.id}">Ver</button>`;
-        return `<div class="card">${rows}<div class="card-foot">${action}</div></div>`;
-      }).join("") || "<p>Todavía no hay grupos. Cierra la inscripción o termina la fase anterior.</p>";
+        return `<div class="card"><h2>${esc(unitTitle(phaseType, i + 1))}</h2>${rows}<div class="card-foot">${action}</div></div>`;
+      }).join("") || `<p>Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.</p>`;
       return `
         <button class="ghost" id="toHome">Volver</button>
-        <h1>${esc(phaseLabel(ph?.type || ""))}</h1>
-        <p>Grupos de ${ph?.groupSize || 2} · pasan ${ph?.advanceCount || 1} · ${esc(selLabel(ph?.selectionType))}</p>
+        <h1>${esc(phaseLabel(phaseType))}</h1>
+        <p>${esc(sizeLine(phaseType, ph?.groupSize || 2, ph?.advanceCount || 1, ph?.selectionType))}</p>
         ${items}`;
     }
 
@@ -496,31 +516,34 @@
         <div class="card">
           ${directa && v.needsOrganizerTiebreak ? mcs.map(m => `<button class="gold" data-pass="${m.id}">Pasa ${esc(m.artisticName)}</button>`).join("") : ""}
           ${directa && v.suggestedPassIds?.length && !v.needsOrganizerTiebreak ? `<button class="primary" id="confirmarFiltro">Confirmar quién pasa</button>` : ""}
-          ${!directa && missing === 0 && v.scores.length ? `<button class="primary" id="confirmarFiltro">Cerrar grupo</button>` : ""}
+          ${!directa && missing === 0 && v.scores.length ? `<button class="primary" id="confirmarFiltro">Cerrar ${unitSingular(v.phase.type)}</button>` : ""}
         </div>
         <button class="danger" id="anular">Anular batalla</button>
-        <button class="ghost" id="toPhase">Volver a grupos</button>`;
+        <button class="ghost" id="toPhase">Volver a ${unitPlural(v.phase.type)}</button>`;
     }
 
     function viewJudge() {
       const v = state.battle;
+      const phaseType = v?.phase?.type || "FILTROS";
+      const back = isFiltros(phaseType) ? "Grupos" : "Llaves";
       if (!v) {
-        return `<div class="card"><h1>Grupos</h1><p>Este grupo no está abierto.</p><button class="ghost" id="verGrupos">Volver a grupos</button></div>`;
+        return `<div class="card"><h1>${back}</h1><p>${unitNotOpen(phaseType)}</p><button class="ghost" id="verGrupos">Volver a ${unitPlural(phaseType)}</button></div>`;
       }
       const already = v.scores.some(s => s.judgeId === state.me.judge.id && s.replicaN === v.battle.currentReplica);
       const mcs = v.mcs && v.mcs.length ? v.mcs : [v.mcA, v.mcB].filter(Boolean);
       const sel = v.selectionType || v.filterAdvanceMode;
       const last = v.battle.currentReplica >= (v.replicaCount || 1);
+      const unitCap = isFiltros(phaseType) ? "Grupo" : "Llave";
       if (sel === "PUNTAJE") {
-        return `<button class="ghost" id="verGrupos">Grupos</button>
-          <div class="card"><h1>Grupo · puntaje</h1>
+        return `<button class="ghost" id="verGrupos">${back}</button>
+          <div class="card"><h1>${unitCap} · puntaje</h1>
           ${already ? "<div class='ok'>Voto cerrado.</div>" : mcs.map(m => `<label>${esc(m.artisticName)} 0–10</label><input class="fs" data-mc="${m.id}" type="number" min="0" max="10" step="0.5" value="8" />`).join("")}
           ${already ? "" : `<button class="primary" id="votarFiltroPuntaje">Cerrar puntaje</button>`}
         </div>`;
       }
       const n = v.advanceCount || 1;
-      return `<button class="ghost" id="verGrupos">Grupos</button>
-        <div class="card"><h1>Grupo · selección directa</h1>
+      return `<button class="ghost" id="verGrupos">${back}</button>
+        <div class="card"><h1>${unitCap} · selección directa</h1>
         <p>Marca quién pasa (pasan ${n}).</p>
         ${already ? "<div class='ok'>Voto cerrado.</div>" : mcs.map(m => `<label><input type="checkbox" class="fp" value="${m.id}"/> ${esc(m.artisticName)}</label><br/>`).join("")}
         ${already || last ? "" : `<button class="gold" id="votarReplica">Réplica extra</button>`}
@@ -596,9 +619,21 @@
       on("publicar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/publish`, { method: "POST" }); state.notice = "Mesa abierta. Dicta tu número y el PIN."; render(); } catch (e) { state.error = e.message; render(); } });
       on("cerrarIns", async () => { try { state.bracket = await api(`/api/tournaments/${state.tournament.id}/close-inscription`, { method: "POST" }); state.tournament = state.bracket.tournament; state.view = "home"; render(); } catch (e) { state.error = e.message; render(); } });
       on("arrancar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/start`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
+      on("mcPhotoCam", () => $("#mcPhotoCapture")?.click());
+      on("mcPhotoFile", () => $("#mcPhoto")?.click());
+      const rememberPhoto = (input) => {
+        if (!input) return;
+        input.onchange = () => {
+          pendingPhotoFile = input.files?.[0] || null;
+          const hint = $("#mcPhotoHint");
+          if (hint) hint.textContent = pendingPhotoFile ? "Foto lista: " + pendingPhotoFile.name : "Cámara o un archivo";
+        };
+      };
+      rememberPhoto($("#mcPhoto"));
+      rememberPhoto($("#mcPhotoCapture"));
       on("inscribir", async () => {
         try {
-          const file = $("#mcPhoto")?.files?.[0];
+          const file = pendingPhotoFile || $("#mcPhoto")?.files?.[0] || $("#mcPhotoCapture")?.files?.[0];
           let photoBase64 = null;
           if (file) {
             photoBase64 = await new Promise((resolve, reject) => {
@@ -610,6 +645,7 @@
           }
           const r = await api(`/api/tournaments/${state.tournament.id}/participants`, { method: "POST", body: { artisticName: $("#mcName").value, contact: $("#mcPhone").value || null, photoBase64 } });
           if (r.warning) state.notice = r.warning.warning;
+          pendingPhotoFile = null;
           state.participants = await api(`/api/tournaments/${state.tournament.id}/participants`);
           render();
         } catch (e) { state.error = e.message; render(); }
@@ -688,7 +724,7 @@
           if (state.battle.battle.status === "ABIERTA") {
             state.view = "judge"; render();
           } else {
-            state.notice = state.battle.battle.status === "PENDIENTE" ? "El organizador todavía no abre este grupo." : "";
+            state.notice = state.battle.battle.status === "PENDIENTE" ? unitPendingOpen(state.battle.phase?.type) : "";
             state.view = "judgeGroups"; render();
           }
         } catch (e) { state.error = e.message; render(); }
