@@ -5,10 +5,13 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,7 +21,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -37,21 +43,30 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import pe.tesseris.apptorneo.data.CreateTournamentIn
+import pe.tesseris.apptorneo.data.Participant
 import pe.tesseris.apptorneo.data.PhaseConfig
 import pe.tesseris.apptorneo.data.phaseEs
 import pe.tesseris.apptorneo.data.selectionEs
 import pe.tesseris.apptorneo.data.statusEs
 import java.io.ByteArrayOutputStream
+import java.net.URL
 
 @Composable
 fun AppScreen(vm: TorneoViewModel, state: UiState) {
@@ -310,10 +325,13 @@ private fun Inscriptions(vm: TorneoViewModel, state: UiState) {
     }
     state.participants.forEach { p ->
         CardBox {
-            Text(p.artisticName, style = MaterialTheme.typography.titleLarge)
-            Text(if (p.photoUrl != null) "Con foto" else (p.contact ?: "sin celular"), color = Muted)
-            if (t.status == "INSCRIPCION") {
-                TextButton(onClick = { vm.removeMc(p.id) }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(p, state.baseUrl)
+                Spacer(Modifier.width(12.dp))
+                Text(p.artisticName, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                if (t.status == "INSCRIPCION") {
+                    TextButton(onClick = { vm.removeMc(p.id) }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -332,23 +350,23 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
     val groups = br.battles.filter { ph == null || it.phase.id == ph.id }
     if (groups.isEmpty()) Text("Todavía no hay grupos. Cierra la inscripción o termina la fase anterior.", color = Muted)
     groups.forEach { b ->
-            val names = (if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)).joinToString(" · ") { it.artisticName }.ifBlank { "BYE" }
+            val members = if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)
             CardBox {
-                Text(names, style = MaterialTheme.typography.titleLarge)
-                Text(b.battle.status)
-                if (b.battle.passedIds.isNotEmpty()) Text("Pasan: ${b.battle.passedIds.size}", color = Ink)
-                if (b.battle.winnerId != null && !b.isFilterGroup) {
-                    val w = b.mcs.firstOrNull { it.id == b.battle.winnerId }?.artisticName
-                        ?: if (b.battle.winnerId == b.mcA?.id) b.mcA?.artisticName else b.mcB?.artisticName
-                    Text("Gana $w", color = Ink)
-                }
-                val ready = b.battle.status == "PENDIENTE" && b.mcs.size >= 2 && br.tournament.status == "EN_CURSO"
-                if (ready) {
-                    Button(onClick = { vm.openBattle(b.battle.id) }, colors = pinkBtn()) {
-                        Text(if (b.isFilterGroup) "Abrir grupo" else "Abrir batalla")
+                if (members.isEmpty()) Text("BYE", color = Muted)
+                members.forEach { mc ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(mc, state.baseUrl)
+                        Spacer(Modifier.width(12.dp))
+                        Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
                     }
-                } else {
-                    OutlinedButton(onClick = { vm.showBattle(b.battle.id) }) { Text("Ver") }
+                }
+                val ready = b.battle.status == "PENDIENTE" && members.size >= 2 && br.tournament.status == "EN_CURSO"
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (ready) {
+                        Button(onClick = { vm.openBattle(b.battle.id) }, colors = pinkBtn()) { Text("Abrir") }
+                    } else {
+                        OutlinedButton(onClick = { vm.showBattle(b.battle.id) }) { Text("Ver") }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -431,20 +449,16 @@ private fun JudgeGroups(vm: TorneoViewModel, state: UiState) {
         Text("Todavía no hay grupos.", color = Muted)
     } else {
         groups.forEach { b ->
-            val names = (if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB))
-                .joinToString(" · ") { it.artisticName }.ifBlank { "BYE" }
-            val open = b.battle.status == "ABIERTA"
+            val members = if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)
             CardBox(onClick = { vm.openJudgeGroup(b.battle.id) }) {
-                Text(names, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    when {
-                        open -> "En juego"
-                        b.battle.status == "CERRADA" -> "Cerrado"
-                        b.battle.passedIds.isNotEmpty() -> "Pasan ${b.battle.passedIds.size}"
-                        else -> statusEs(b.battle.status)
-                    },
-                    color = Muted,
-                )
+                if (members.isEmpty()) Text("BYE", color = Muted)
+                members.forEach { mc ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(mc, state.baseUrl)
+                        Spacer(Modifier.width(12.dp))
+                        Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -503,6 +517,58 @@ private fun Judge(vm: TorneoViewModel, state: UiState) {
         Button(onClick = { vm.voteDirect("B") }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Gana ${v.mcB?.artisticName}") }
         if (last) Text("Última réplica: no hay réplica extra.")
         else Button(onClick = { vm.voteDirect("REPLICA") }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Réplica extra") }
+    }
+}
+
+private val AvatarPalette = listOf(
+    Color(0xFF5B8A72),
+    Color(0xFF6B6E9B),
+    Color(0xFFB07A4A),
+    Color(0xFF8A5B6A),
+    Color(0xFF4A7A8A),
+    Color(0xFF8A7A4A),
+    Color(0xFF6A5B8A),
+    Color(0xFF5B7A5B),
+)
+
+private fun avatarColor(key: String): Color {
+    val h = key.hashCode()
+    return AvatarPalette[kotlin.math.abs(h) % AvatarPalette.size]
+}
+
+@Composable
+private fun Avatar(person: Participant, baseUrl: String) {
+    val fill = remember(person.id, person.artisticName) { avatarColor(person.id.ifBlank { person.artisticName }) }
+    val url = person.photoUrl?.let { if (it.startsWith("http")) it else baseUrl.trimEnd('/') + it }
+    val bmp by produceState<Bitmap?>(null, url) {
+        value = null
+        if (url.isNullOrBlank()) return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it) } }.getOrNull()
+        }
+    }
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        val shot = bmp
+        if (shot != null) {
+            Image(
+                shot.asImageBitmap(),
+                contentDescription = person.artisticName,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.minDimension
+                drawCircle(Color.White.copy(alpha = 0.92f), radius = w * 0.18f, center = Offset(w / 2f, w * 0.36f))
+                drawCircle(Color.White.copy(alpha = 0.92f), radius = w * 0.34f, center = Offset(w / 2f, w * 1.08f))
+            }
+        }
     }
 }
 
