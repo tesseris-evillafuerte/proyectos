@@ -55,14 +55,14 @@ O abre el módulo `androidApp` en Android Studio.
 
 1. `./gradlew :server:run`
 2. Abre `http://localhost:8080`
-3. Organizador: celular `999111222`, pide código, entra con el OTP demo.
-4. **Cargar ejemplo Callao** (8 MCs, cuartos, ganador directo, 3 réplicas) **o** crea el tuyo: elige fase, réplicas, **tamaño de grupo de filtro** y **Puntaje vs Decisión por filtro**.
-5. En inscripción: nombre artístico, celular opcional, **foto opcional**. El cobro sigue fuera de la app.
-6. En otra pestaña / incógnito: **Soy juez**, mismo celular, el PIN de la ficha, alias. Repite hasta el n° de jueces del torneo.
-7. Organizador: cierra inscripción → arranca → abre un **grupo de filtros** o una batalla → reloj.
-   - **Puntaje:** el juez pone 0–10 a cada MC del grupo. Recién cuando **todos** los grupos están cerrados aparece el ranking y avanzan los mejores.
-   - **Decisión por filtro:** el juez marca quién pasa **en ese grupo**. No hay ranking global.
-8. En la llave posterior, cada juez vota réplica a réplica. Confirma el acta. En la última réplica no hay “réplica extra”.
+3. Primera pantalla: solo **Organizador** o **Juez** (sin formularios).
+4. Organizador: celular `999111222`, pide código, entra. Configura el torneo (fases, réplicas, grupos, Puntaje vs Decisión).
+5. Publica. En mesa: nombre artístico, celular opcional, **foto opcional**. El cobro sigue fuera de la app.
+6. Otra pestaña: **Juez**, mismo celular, PIN, alias. Ves la **lista de grupos**, no una espera vacía.
+7. Organizador cierra inscripción → arranca → abre un grupo. El juez puntúa o marca quién pasa.
+   - **Puntaje:** ranking cuando terminan **todos** los grupos.
+   - **Decisión por filtro:** quién pasa se decide **en ese grupo**.
+8. En la llave, réplica a réplica. En la última no hay “réplica extra”.
 
 ## Tests del dominio (llave, PIN, última réplica, empate)
 

@@ -59,26 +59,31 @@ fun AppScreen(vm: TorneoViewModel, state: UiState) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Bg)
-            .padding(16.dp),
+            .background(Paper)
+            .padding(20.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("TORNEO FREESTYLE", color = Pink, style = MaterialTheme.typography.titleLarge)
-            if (state.me != null) TextButton(onClick = vm::logout) { Text("Salir", color = Gold) }
+        if (state.dest != Dest.Welcome) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Torneo", style = MaterialTheme.typography.titleLarge)
+                if (state.me != null) TextButton(onClick = vm::logout) { Text("Salir", color = Ink) }
+            }
         }
         if (state.loading) {
-            CircularProgressIndicator(color = Pink, modifier = Modifier.align(Alignment.CenterHorizontally).padding(8.dp))
+            CircularProgressIndicator(color = Ink, modifier = Modifier.align(Alignment.CenterHorizontally).padding(8.dp))
         }
         state.error?.let { Banner(it, true) { vm.clearMessage() } }
         state.notice?.let { Banner(it, false) { vm.clearMessage() } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             when (state.dest) {
-                Dest.Welcome -> Welcome(vm, state)
+                Dest.Welcome -> Welcome(vm)
+                Dest.OrgLogin -> OrgLogin(vm, state)
+                Dest.JudgeJoin -> JudgeJoin(vm, state)
                 Dest.Home -> Home(vm, state)
                 Dest.Create -> Create(vm)
                 Dest.Detail -> Detail(vm, state)
                 Dest.Bracket -> Bracket(vm, state)
                 Dest.Battle -> BattleOrg(vm, state)
+                Dest.JudgeGroups -> JudgeGroups(vm, state)
                 Dest.Judge -> Judge(vm, state)
             }
         }
@@ -102,60 +107,68 @@ private fun Banner(text: String, error: Boolean, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Welcome(vm: TorneoViewModel, state: UiState) {
+private fun Welcome(vm: TorneoViewModel) {
+    Spacer(Modifier.height(48.dp))
+    Text("Torneo", style = MaterialTheme.typography.headlineLarge)
+    Spacer(Modifier.height(28.dp))
+    Choice("Organizador") { vm.go(Dest.OrgLogin) }
+    Spacer(Modifier.height(12.dp))
+    Choice("Juez") { vm.go(Dest.JudgeJoin) }
+}
+
+@Composable
+private fun OrgLogin(vm: TorneoViewModel, state: UiState) {
     var orgName by remember { mutableStateOf("") }
     var orgPhone by remember { mutableStateOf("") }
     var otp by remember { mutableStateOf(state.demoOtp.orEmpty()) }
+    var url by remember { mutableStateOf(state.baseUrl) }
+    TextButton(onClick = { vm.go(Dest.Welcome) }) { Text("Volver") }
+    Text("Organizador", style = MaterialTheme.typography.headlineLarge)
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(orgName, { orgName = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Nombre") })
+    OutlinedTextField(orgPhone, { orgPhone = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Celular") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+    Button(onClick = { vm.requestOtp(orgPhone, orgName) }, colors = primaryBtn(), modifier = Modifier.fillMaxWidth()) { Text("Pedir código") }
+    OutlinedTextField(otp, { otp = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Código") })
+    Button(onClick = { vm.verifyOtp(orgPhone, otp.ifBlank { state.demoOtp.orEmpty() }) }, colors = primaryBtn(), modifier = Modifier.fillMaxWidth()) { Text("Entrar") }
+    Spacer(Modifier.height(24.dp))
+    OutlinedTextField(url, { url = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Servidor") })
+    TextButton(onClick = { vm.setBaseUrl(url) }) { Text("Usar este servidor") }
+}
+
+@Composable
+private fun JudgeJoin(vm: TorneoViewModel, state: UiState) {
     var jPhone by remember { mutableStateOf("") }
     var jPin by remember { mutableStateOf("") }
     var jAlias by remember { mutableStateOf("") }
     var url by remember { mutableStateOf(state.baseUrl) }
-    Text("La mesa manda.", style = MaterialTheme.typography.headlineLarge)
-    Text("Cualquier organizador crea el torneo. Los jueces entran con el celular del organizador y el PIN.", color = MaterialTheme.colorScheme.onBackground.copy(0.7f))
+    TextButton(onClick = { vm.go(Dest.Welcome) }) { Text("Volver") }
+    Text("Juez", style = MaterialTheme.typography.headlineLarge)
     Spacer(Modifier.height(12.dp))
-    CardBox {
-        Text("Servidor (nube demo)", color = Gold)
-        OutlinedTextField(url, { url = it }, modifier = Modifier.fillMaxWidth(), label = { Text("URL") })
-        Button(onClick = { vm.setBaseUrl(url) }, colors = pinkBtn()) { Text("Usar este servidor") }
-    }
-    Spacer(Modifier.height(12.dp))
-    CardBox {
-        Text("Soy organizador", style = MaterialTheme.typography.headlineMedium, color = Gold)
-        OutlinedTextField(orgName, { orgName = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Tu nombre") })
-        OutlinedTextField(orgPhone, { orgPhone = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Celular") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-        Button(onClick = { vm.requestOtp(orgPhone, orgName) }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Pedir código") }
-        OutlinedTextField(otp, { otp = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Código (demo, no hay SMS)") })
-        Button(onClick = { vm.verifyOtp(orgPhone, otp.ifBlank { state.demoOtp.orEmpty() }) }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Entrar") }
-    }
-    Spacer(Modifier.height(12.dp))
-    CardBox {
-        Text("Soy juez", style = MaterialTheme.typography.headlineMedium, color = Mint)
-        OutlinedTextField(jPhone, { jPhone = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Celular del organizador") })
-        OutlinedTextField(jPin, { jPin = it }, modifier = Modifier.fillMaxWidth(), label = { Text("PIN del torneo") })
-        OutlinedTextField(jAlias, { jAlias = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Tu alias en mesa") })
-        Button(onClick = { vm.joinJudge(jPhone, jPin, jAlias) }, colors = mintBtn(), modifier = Modifier.fillMaxWidth()) { Text("Unirme al torneo") }
-    }
+    OutlinedTextField(jPhone, { jPhone = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Celular del organizador") })
+    OutlinedTextField(jPin, { jPin = it }, modifier = Modifier.fillMaxWidth(), label = { Text("PIN") })
+    OutlinedTextField(jAlias, { jAlias = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Tu alias") })
+    Button(onClick = { vm.joinJudge(jPhone, jPin, jAlias) }, colors = primaryBtn(), modifier = Modifier.fillMaxWidth()) { Text("Entrar") }
+    Spacer(Modifier.height(24.dp))
+    OutlinedTextField(url, { url = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Servidor") })
+    TextButton(onClick = { vm.setBaseUrl(url) }) { Text("Usar este servidor") }
 }
 
 @Composable
 private fun Home(vm: TorneoViewModel, state: UiState) {
-    Text("Tus torneos", style = MaterialTheme.typography.headlineLarge)
-    Text("Hola ${state.me?.organizer?.name ?: ""}")
-    Row {
-        Button(onClick = { vm.go(Dest.Create) }, colors = pinkBtn()) { Text("Crear torneo") }
-        Spacer(Modifier.padding(6.dp))
-        Button(onClick = vm::seedDemo, colors = goldBtn()) { Text("Ejemplo rápido (opcional)") }
-    }
+    Text("Torneos", style = MaterialTheme.typography.headlineLarge)
+    Spacer(Modifier.height(8.dp))
+    Button(onClick = { vm.go(Dest.Create) }, colors = primaryBtn(), modifier = Modifier.fillMaxWidth()) { Text("Configurar torneo") }
+    TextButton(onClick = vm::seedDemo) { Text("Cargar ejemplo") }
     Spacer(Modifier.height(12.dp))
     state.tournaments.forEach { t ->
         CardBox(onClick = { vm.openTournament(t.id) }) {
             Text(t.name, style = MaterialTheme.typography.titleLarge)
-            Text("${statusEs(t.status)} · ${t.venue}")
-            Text("PIN ${t.pinDemo ?: "••••"} · jueces ${t.judgeConnected}/${t.judgeCount}", color = Gold)
+            Text("${statusEs(t.status)} · ${t.venue}", color = Muted)
+            Text("PIN ${t.pinDemo ?: "••••"}")
         }
         Spacer(Modifier.height(8.dp))
     }
-    if (state.tournaments.isEmpty()) Text("Todavía no tienes torneos.")
+    if (state.tournaments.isEmpty()) Text("Todavía no tienes torneos.", color = Muted)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -174,7 +187,7 @@ private fun Create(vm: TorneoViewModel) {
     var adv by remember { mutableStateOf("PUNTAJE") }
     var pass by remember { mutableStateOf("1") }
     Text("Configura tu torneo", style = MaterialTheme.typography.headlineLarge)
-    Text("Nada viene fijo: tú armas fases, réplicas, grupos de filtro y cómo se avanza.")
+    Text("Fases, réplicas, grupos y avance.", color = Muted)
     OutlinedTextField(name, { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Nombre") })
     OutlinedTextField(venue, { venue = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Sede") })
     OutlinedTextField(date, { date = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Fecha (YYYY-MM-DD)") })
@@ -222,7 +235,7 @@ private fun Detail(vm: TorneoViewModel, state: UiState) {
     }
     Text("${t.venue} · ${t.dateIso}")
     Text("Celular jueces: ${t.organizerPhone}")
-    Text("PIN: ${t.pinDemo ?: "••••"}", color = Gold, style = MaterialTheme.typography.headlineMedium)
+    Text("PIN: ${t.pinDemo ?: "••••"}", color = Ink, style = MaterialTheme.typography.headlineMedium)
     Text("Jueces conectados ${t.judgeConnected}/${t.judgeCount}")
     Spacer(Modifier.height(8.dp))
     if (t.status == "BORRADOR") Button(onClick = vm::publish, colors = pinkBtn()) { Text("Publicar (abrir mesa)") }
@@ -235,7 +248,7 @@ private fun Detail(vm: TorneoViewModel, state: UiState) {
     if (t.status == "BORRADOR") {
         Spacer(Modifier.height(8.dp))
         CardBox {
-            Text("Configuración (borrador)", color = Gold)
+            Text("Configuración (borrador)", color = Ink)
             Text("Cambia lo que necesites antes de publicar. No es una plantilla fija.")
             var phase by remember { mutableStateOf(t.initialPhase) }
             var group by remember { mutableStateOf(t.filterGroupSize.toString()) }
@@ -270,7 +283,7 @@ private fun Detail(vm: TorneoViewModel, state: UiState) {
     if (t.status == "INSCRIPCION") {
         Spacer(Modifier.height(8.dp))
         CardBox {
-            Text("Inscripción en mesa", color = Gold)
+            Text("Inscripción en mesa", color = Ink)
             Text("El cobro es fuera de la app. La foto es opcional.")
             var n by remember { mutableStateOf("") }
             var c by remember { mutableStateOf("") }
@@ -314,7 +327,7 @@ private fun Bracket(vm: TorneoViewModel, state: UiState) {
     TextButton(onClick = { vm.openTournament(br.tournament.id) }) { Text("Ficha del torneo") }
     if (br.filterRanking.isNotEmpty() && br.tournament.filterAdvanceMode == "PUNTAJE") {
         CardBox {
-            Text("Ranking de filtros", color = Gold)
+            Text("Ranking de filtros", color = Ink)
             br.filterRanking.take(12).forEach { r ->
                 Text("${r.rank}. ${r.artisticName}  ${r.total}" + if (r.advances) "  → pasa" else "")
             }
@@ -322,17 +335,17 @@ private fun Bracket(vm: TorneoViewModel, state: UiState) {
         Spacer(Modifier.height(8.dp))
     }
     br.phases.forEach { ph ->
-        Text(phaseEs(ph.type), color = Gold, style = MaterialTheme.typography.headlineMedium)
+        Text(phaseEs(ph.type), color = Ink, style = MaterialTheme.typography.headlineMedium)
         br.battles.filter { it.phase.id == ph.id }.forEach { b ->
             val names = (if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)).joinToString(" · ") { it.artisticName }.ifBlank { "BYE" }
             CardBox {
                 Text(if (b.isFilterGroup) "Grupo: $names" else names, style = MaterialTheme.typography.titleLarge)
                 Text(b.battle.status)
-                if (b.battle.passedIds.isNotEmpty()) Text("Pasan: ${b.battle.passedIds.size}", color = Gold)
+                if (b.battle.passedIds.isNotEmpty()) Text("Pasan: ${b.battle.passedIds.size}", color = Ink)
                 if (b.battle.winnerId != null && !b.isFilterGroup) {
                     val w = b.mcs.firstOrNull { it.id == b.battle.winnerId }?.artisticName
                         ?: if (b.battle.winnerId == b.mcA?.id) b.mcA?.artisticName else b.mcB?.artisticName
-                    Text("Gana $w", color = Gold)
+                    Text("Gana $w", color = Ink)
                 }
                 val ready = b.battle.status == "PENDIENTE" && b.mcs.size >= 2 && br.tournament.status == "EN_CURSO"
                 if (ready) {
@@ -353,8 +366,8 @@ private fun BattleOrg(vm: TorneoViewModel, state: UiState) {
     val v = state.battle ?: return
     val b = v.battle
     Text(if (v.isFilterGroup) "Grupo de filtros" else phaseEs(v.phase.type), style = MaterialTheme.typography.headlineLarge)
-    if (v.isFilterGroup) Text(filterAdvanceEs(v.filterAdvanceMode ?: "PUNTAJE"), color = Gold)
-    Text("${v.clock?.remainingS ?: 60}s", color = Pink, fontSize = 56.sp)
+    if (v.isFilterGroup) Text(filterAdvanceEs(v.filterAdvanceMode ?: "PUNTAJE"), color = Ink)
+    Text("${v.clock?.remainingS ?: 60}s", color = Ink, fontSize = 56.sp)
     Text(if (v.isFilterGroup) "Faltan ${v.missingJudgeIds.size} votos" else "Réplica ${b.currentReplica} de ${v.replicaCount} · faltan ${v.missingJudgeIds.size} votos")
     Row {
         Button(onClick = { vm.clock(true) }, colors = pinkBtn()) { Text("Reloj") }
@@ -382,12 +395,12 @@ private fun BattleOrg(vm: TorneoViewModel, state: UiState) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(v.mcA?.artisticName ?: "—", style = MaterialTheme.typography.titleLarge)
-                Text("${b.replicaWinsA}", color = Gold, fontSize = 32.sp)
+                Text("${b.replicaWinsA}", color = Ink, fontSize = 32.sp)
             }
             Text("VS")
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(v.mcB?.artisticName ?: "—", style = MaterialTheme.typography.titleLarge)
-                Text("${b.replicaWinsB}", color = Gold, fontSize = 32.sp)
+                Text("${b.replicaWinsB}", color = Ink, fontSize = 32.sp)
             }
         }
         if (v.needsOrganizerTiebreak) {
@@ -405,14 +418,49 @@ private fun BattleOrg(vm: TorneoViewModel, state: UiState) {
 }
 
 @Composable
+private fun JudgeGroups(vm: TorneoViewModel, state: UiState) {
+    val t = state.tournament ?: state.me?.tournament
+    val br = state.bracket
+    Text("Grupos", style = MaterialTheme.typography.headlineLarge)
+    if (t != null) Text(t.name, color = Muted)
+    Spacer(Modifier.height(12.dp))
+    val groups = br?.battles?.let { battles ->
+        val filtros = battles.filter { it.isFilterGroup }
+        if (filtros.isNotEmpty()) filtros else battles
+    }.orEmpty()
+    if (groups.isEmpty()) {
+        Text("Todavía no hay grupos.", color = Muted)
+    } else {
+        groups.forEach { b ->
+            val names = (if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB))
+                .joinToString(" · ") { it.artisticName }.ifBlank { "BYE" }
+            val open = b.battle.status == "ABIERTA"
+            CardBox(onClick = { vm.openJudgeGroup(b.battle.id) }) {
+                Text(names, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    when {
+                        open -> "En juego"
+                        b.battle.status == "CERRADA" -> "Cerrado"
+                        b.battle.passedIds.isNotEmpty() -> "Pasan ${b.battle.passedIds.size}"
+                        else -> statusEs(b.battle.status)
+                    },
+                    color = Muted,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
 private fun Judge(vm: TorneoViewModel, state: UiState) {
     val t = state.me?.tournament
     val v = state.battle
+    TextButton(onClick = vm::loadJudgeGroups) { Text("Grupos") }
     Text("Juez ${state.me?.judge?.alias ?: ""}", style = MaterialTheme.typography.headlineLarge)
-    Text(t?.name ?: "", color = Gold)
+    Text(t?.name ?: "", color = Muted)
     if (v == null) {
-        Text("Esperando que el organizador abra la batalla.")
-        Button(onClick = vm::refreshLive, colors = mintBtn()) { Text("Actualizar") }
+        Text("Este grupo no está abierto.", color = Muted)
         return
     }
     val last = v.battle.currentReplica >= v.replicaCount
@@ -420,9 +468,9 @@ private fun Judge(vm: TorneoViewModel, state: UiState) {
     val names = (if (v.mcs.isNotEmpty()) v.mcs else listOfNotNull(v.mcA, v.mcB)).joinToString(" vs ") { it.artisticName }
     Text(names, style = MaterialTheme.typography.titleLarge)
     if (!v.isFilterGroup) Text("Réplica ${v.battle.currentReplica} / ${v.replicaCount}")
-    Text("${v.clock?.remainingS ?: "—"}s", color = Pink, fontSize = 48.sp)
+    Text("${v.clock?.remainingS ?: "—"}s", color = Ink, fontSize = 48.sp)
     if (already) {
-        Text("Voto cerrado. Esperando al resto del panel.", color = Mint)
+        Text("Voto cerrado. Esperando al resto del panel.", color = Muted)
     } else if (v.isFilterGroup && v.filterAdvanceMode == "PUNTAJE") {
         val scores = remember(v.mcs) { v.mcs.associate { it.id to mutableStateOf("8") } }
         v.mcs.forEach { mc ->
@@ -475,7 +523,7 @@ private fun CardBox(onClick: (() -> Unit)? = null, content: @Composable () -> Un
 private fun Pill(text: String) {
     Text(
         text,
-        color = Gold,
+        color = Ink,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(Card)
@@ -508,6 +556,21 @@ private fun Select(label: String, value: String, options: List<Pair<String, Stri
     }
 }
 
-@Composable private fun pinkBtn() = ButtonDefaults.buttonColors(containerColor = Pink, contentColor = androidx.compose.ui.graphics.Color.White)
-@Composable private fun goldBtn() = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = androidx.compose.ui.graphics.Color(0xFF1A1200))
-@Composable private fun mintBtn() = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = androidx.compose.ui.graphics.Color(0xFF04221C))
+@Composable
+private fun Choice(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.headlineMedium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, Line, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 28.dp),
+    )
+}
+
+@Composable private fun primaryBtn() = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = androidx.compose.ui.graphics.Color.White)
+@Composable private fun pinkBtn() = primaryBtn()
+@Composable private fun goldBtn() = primaryBtn()
+@Composable private fun mintBtn() = primaryBtn()

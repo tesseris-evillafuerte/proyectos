@@ -150,6 +150,17 @@ class FlowTest {
         assertNotNull(dup.second)
         val join = svc.joinJudge(JoinIn(published.organizerPhone, published.pinDemo!!, "Cesar"))
         assertEquals("JUEZ", join.role.name)
+        val segundo = svc.createTournament(
+            svc.session(auth.token),
+            CreateTournamentIn(
+                name = "Otro", venue = "Lima", dateIso = "2026-12-21",
+                scoringMode = ScoringMode.NUMERICO, replicaCount = 2, judgeCount = 1,
+                initialPhase = PhaseType.CUARTOS, bracketSize = 8, pin = "9999",
+            ),
+        )
+        svc.publish(svc.session(auth.token), segundo.id)
+        val joinViejo = svc.joinJudge(JoinIn(published.organizerPhone, published.pinDemo!!, "Ana"))
+        assertEquals("JUEZ", joinViejo.role.name)
         assertFailsWith<ApiException> {
             svc.createTournament(
                 svc.session(join.token),

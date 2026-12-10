@@ -23,7 +23,7 @@ import pe.tesseris.apptorneo.data.SessionStore
 import pe.tesseris.apptorneo.data.TournamentPublic
 
 enum class Dest {
-    Welcome, Home, Create, Detail, Bracket, Battle, Judge
+    Welcome, OrgLogin, JudgeJoin, Home, Create, Detail, Bracket, Battle, JudgeGroups, Judge
 }
 
 data class UiState(
@@ -87,13 +87,33 @@ class TorneoViewModel(
     fun refreshMe() = run {
         val me = api.me()
         if (me.role == "JUEZ") {
-            val live = api.live()
-            _state.update { it.copy(me = me, dest = Dest.Judge, battle = live, tournament = me.tournament) }
-            me.tournament?.id?.let { listen(it) }
+            enterJudge(me)
         } else {
             val list = api.tournaments()
-            _state.update { it.copy(me = me, dest = Dest.Home, tournaments = list) }
+            _state.update {
+                it.copy(
+                    me = me,
+                    dest = if (list.isEmpty()) Dest.Create else Dest.Home,
+                    tournaments = list,
+                )
+            }
         }
+    }
+
+    private suspend fun enterJudge(me: MeOut) {
+        val tid = me.tournament?.id
+        val br = tid?.let { runCatching { api.bracket(it) }.getOrNull() }
+        val live = runCatching { api.live() }.getOrNull()
+        _state.update {
+            it.copy(
+                me = me,
+                tournament = me.tournament ?: br?.tournament,
+                bracket = br,
+                battle = live,
+                dest = Dest.JudgeGroups,
+            )
+        }
+        tid?.let { listen(it) }
     }
 
     fun requestOtp(phone: String, name: String) = run {
@@ -181,8 +201,23 @@ class TorneoViewModel(
 
     fun loadBracket(id: String = _state.value.tournament!!.id) = run {
         val br = api.bracket(id)
-        _state.update { it.copy(bracket = br, tournament = br.tournament, dest = Dest.Bracket) }
+        val dest = if (_state.value.me?.role == "JUEZ") Dest.JudgeGroups else Dest.Bracket
+        _state.update { it.copy(bracket = br, tournament = br.tournament, dest = dest) }
         listen(id)
+    }
+
+    fun loadJudgeGroups() = run {
+        val me = _state.value.me ?: api.me()
+        enterJudge(me)
+    }
+
+    fun openJudgeGroup(id: String) = run {
+        val b = api.battle(id)
+        if (b.battle.status == "ABIERTA") {
+            _state.update { it.copy(battle = b, dest = Dest.Judge) }
+        } else {
+            _state.update { it.copy(battle = b, dest = Dest.JudgeGroups, notice = if (b.battle.status == "PENDIENTE") "El organizador todavía no abre este grupo." else null) }
+        }
     }
 
     fun openBattle(id: String) = run {
@@ -236,7 +271,10 @@ class TorneoViewModel(
 
     fun refreshLive() = run {
         if (_state.value.me?.role == "JUEZ") {
-            _state.update { it.copy(battle = api.live()) }
+            when (_state.value.dest) {
+                Dest.Judge -> _state.update { it.copy(battle = api.live()) }
+                else -> enterJudge(_state.value.me ?: api.me())
+            }
         } else {
             val b = _state.value.battle ?: return@run
             _state.update { it.copy(battle = api.battle(b.battle.id)) }
@@ -251,9 +289,12 @@ class TorneoViewModel(
             tournamentId,
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    refreshLive()
                     val dest = _state.value.dest
-                    if (dest == Dest.Bracket) loadBracket(tournamentId)
+                    when (dest) {
+                        Dest.Judge -> refreshLive()
+                        Dest.JudgeGroups, Dest.Bracket -> loadBracket(tournamentId)
+                        else -> Unit
+                    }
                 }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = Unit
             },

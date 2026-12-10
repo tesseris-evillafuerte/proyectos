@@ -122,10 +122,8 @@ class AppService(
             if (active.isEmpty()) {
                 throw ApiException(404, "No hay un torneo activo para ese número. Revisa el celular o que el organizador ya haya publicado.", "no_tournament")
             }
-            val t = active.maxBy { it.updatedAt }
-            if (!Pins.matches(body.pin, t.pinSalt, t.pinHash)) {
-                throw ApiException(401, "PIN incorrecto.", "bad_pin")
-            }
+            val t = active.firstOrNull { Pins.matches(body.pin, it.pinSalt, it.pinHash) }
+                ?: throw ApiException(401, "PIN incorrecto.", "bad_pin")
             val judge = JudgeSession(id = Ids.new("jz"), tournamentId = t.id, alias = alias, joinedAt = now)
             judges += judge
             val session = Session(
