@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="es-PE">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Torneo Freestyle — mesa</title>
+  <link rel="icon" href="/web/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #07070b;
+      --card: #12121a;
+      --line: #2a2a38;
+      --pink: #ff2e6d;
+      --gold: #f5c14a;
+      --mint: #3ee0c4;
+      --text: #f4f1ea;
+      --muted: #9a96a8;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: Manrope, system-ui, sans-serif; }
+    body { min-height: 100vh; background:
+      radial-gradient(900px 400px at 10% -10%, #ff2e6d22, transparent),
+      radial-gradient(700px 300px at 100% 0%, #3ee0c422, transparent),
+      var(--bg); }
+    header.app {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 16px 20px; border-bottom: 1px solid var(--line);
+    }
+    .brand { font-family: "Bebas Neue", sans-serif; font-size: 28px; letter-spacing: 1px; }
+    .brand span { color: var(--pink); }
+    main { max-width: 920px; margin: 0 auto; padding: 20px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; margin-bottom: 14px; }
+    h1, h2 { font-family: "Bebas Neue", sans-serif; margin: 0 0 8px; letter-spacing: .5px; }
+    h1 { font-size: 42px; }
+    h2 { font-size: 28px; color: var(--gold); }
+    p { color: var(--muted); line-height: 1.45; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 6px; text-transform: uppercase; letter-spacing: .08em; }
+    input, select, textarea {
+      width: 100%; background: #0b0b12; color: var(--text); border: 1px solid var(--line);
+      border-radius: 12px; padding: 12px 14px; font: inherit;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 700px) { .row { grid-template-columns: 1fr; } }
+    button, .btn {
+      border: 0; border-radius: 999px; padding: 12px 18px; font-weight: 700; cursor: pointer;
+      font-family: inherit; margin: 6px 6px 0 0;
+    }
+    .primary { background: var(--pink); color: white; }
+    .gold { background: var(--gold); color: #1a1200; }
+    .mint { background: var(--mint); color: #04221c; }
+    .ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    .danger { background: #3a0d18; color: #ff8aa8; }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #1d1d28; color: var(--gold); }
+    .err { background: #3a0d18; color: #ffb3c4; padding: 10px 12px; border-radius: 10px; margin: 10px 0; }
+    .ok { background: #0d2a22; color: var(--mint); padding: 10px 12px; border-radius: 10px; margin: 10px 0; }
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .item { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+    .vs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; text-align: center; }
+    .mc { background: #0b0b12; border-radius: 14px; padding: 16px; border: 1px solid var(--line); }
+    .mc.win { border-color: var(--gold); }
+    .clock { font-family: "Bebas Neue", sans-serif; font-size: 64px; text-align: center; color: var(--pink); }
+    .hidden { display: none !important; }
+    .votes { color: var(--mint); font-weight: 700; }
+    footer { text-align: center; color: var(--muted); font-size: 12px; padding: 24px; }
+  </style>
+</head>
+<body>
+  <header class="app">
+    <div class="brand">TORNEO <span>FREESTYLE</span></div>
+    <div>
+      <span id="who" class="pill"></span>
+      <button class="ghost" id="btnSalir" type="button">Salir</button>
+    </div>
+  </header>
+  <main id="app"></main>
+  <footer>MVP mesa + jueces · la nube de este servidor es la fuente de verdad · es-PE</footer>
+  <script>
+    const $ = (sel, el = document) => el.querySelector(sel);
+    const state = {
+      token: localStorage.getItem("tf_token"),
+      role: localStorage.getItem("tf_role"),
+      view: "home",
+      me: null,
+      tournaments: [],
+      tournament: null,
+      bracket: null,
+      battle: null,
+      error: "",
+      notice: "",
+      otp: "",
+      phone: "",
+      orgName: "",
+      orgPhone: "",
+      jPhone: "",
+      jPin: "",
+      jAlias: "",
+      ws: null,
+    };
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function statusLabel(s) {
+      return ({
+        BORRADOR: "Borrador",
+        INSCRIPCION: "Inscripción en mesa",
+        INSCRIPCION_CERRADA: "Llave armada",
+        EN_CURSO: "En curso",
+        CERRADO: "Cerrado",
+      })[s] || s;
+    }
+    function phaseLabel(s) {
+      return ({ FILTROS: "Filtros", LLAVE_32: "Llave de 32", OCTAVOS: "Octavos", CUARTOS: "Cuartos", SEMIS: "Semis", FINAL: "Final" })[s] || s;
+    }
+    function modeLabel(s) { return s === "NUMERICO" ? "Puntaje 0–10" : "Ganador directo"; }
+
+    async function api(path, opts = {}) {
+      const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+      if (state.token) headers.Authorization = "Bearer " + state.token;
+      const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+      if (res.status === 204) return null;
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
+      if (!res.ok) throw new Error(data?.error || ("Error " + res.status));
+      return data;
+    }
+
+    function setSession(auth) {
+      state.token = auth.token;
+      state.role = auth.role;
+      localStorage.setItem("tf_token", auth.token);
+      localStorage.setItem("tf_role", auth.role);
+    }
+    function clearSession() {
+      state.token = null; state.role = null; state.me = null;
+      localStorage.removeItem("tf_token"); localStorage.removeItem("tf_role");
+      if (state.ws) { state.ws.close(); state.ws = null; }
+    }
+
+    function connectWs(tournamentId) {
+      if (!state.token || !tournamentId) return;
+      if (state.ws) state.ws.close();
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/api/ws?token=${encodeURIComponent(state.token)}&tournamentId=${encodeURIComponent(tournamentId)}`);
+      ws.onmessage = async () => {
+        if (state.view === "detail" && state.tournament) {
+          state.tournament = await api("/api/tournaments/" + state.tournament.id);
+          state.participants = await api("/api/tournaments/" + state.tournament.id + "/participants");
+          render();
+        }
+        if (state.view === "bracket" && state.tournament) await loadBracket(state.tournament.id, false);
+        if (state.view === "battle" && state.battle) {
+          state.battle = await api("/api/battles/" + state.battle.battle.id);
+          render();
+        }
+        if (state.view === "judge" ) await loadJudgeLive(false);
+      };
+      state.ws = ws;
+    }
+
+    async function boot() {
+      try {
+        if (state.token) state.me = await api("/api/me");
+      } catch { clearSession(); }
+      if (state.me?.role === "ORGANIZADOR") await loadTournaments();
+      else if (state.me?.role === "JUEZ") { state.view = "judge"; await loadJudgeLive(false); }
+      render();
+    }
+
+    async function loadTournaments() {
+      state.tournaments = await api("/api/tournaments");
+    }
+
+    async function loadBracket(id, rerender = true) {
+      state.bracket = await api("/api/tournaments/" + id + "/bracket");
+      state.tournament = state.bracket.tournament;
+      connectWs(id);
+      if (rerender) { state.view = "bracket"; render(); }
+    }
+
+    async function loadJudgeLive(rerender = true) {
+      try {
+        state.battle = await api("/api/live");
+      } catch { state.battle = null; }
+      if (state.me?.tournament) connectWs(state.me.tournament.id);
+      if (rerender) render();
+    }
+
+    function render() {
+      $("#who").textContent = state.me
+        ? (state.me.organizer ? state.me.organizer.name : (state.me.judge?.alias || "Juez"))
+        : "Invitado";
+      const root = $("#app");
+      const err = state.error ? `<div class="err">${esc(state.error)}</div>` : "";
+      const notice = state.notice ? `<div class="ok">${esc(state.notice)}</div>` : "";
+      state.error = ""; state.notice = "";
+      let html = err + notice;
+      if (!state.token) html += viewWelcome();
+      else if (state.view === "create") html += viewCreate();
+      else if (state.view === "detail") html += viewDetail();
+      else if (state.view === "bracket") html += viewBracket();
+      else if (state.view === "battle") html += viewBattle();
+      else if (state.view === "judge") html += viewJudge();
+      else html += viewHome();
+      root.innerHTML = html;
+      bind();
+    }
+
+    function viewWelcome() {
+      return `
+        <div class="card">
+          <h1>La mesa manda.</h1>
+          <p>Cualquier organizador crea el torneo. Los jueces entran con el celular del organizador y el PIN. Sin público en este MVP. Sin cobros en la app.</p>
+        </div>
+        <div class="row">
+          <div class="card">
+            <h2>Soy organizador</h2>
+            <label>Tu nombre</label>
+            <input id="orgName" placeholder="Eduardo" value="${esc(state.orgName)}" />
+            <label>Celular</label>
+            <input id="orgPhone" placeholder="999 111 222" value="${esc(state.orgPhone)}" />
+            <button class="primary" id="pedirOtp">Pedir código</button>
+            <label>Código (en demo llega acá, no hay SMS)</label>
+            <input id="orgOtp" placeholder="000000" value="${esc(state.otp)}" />
+            <button class="gold" id="entrarOrg">Entrar</button>
+          </div>
+          <div class="card">
+            <h2>Soy juez</h2>
+            <label>Celular del organizador</label>
+            <input id="jPhone" placeholder="999 111 222" value="${esc(state.jPhone)}" />
+            <label>PIN del torneo</label>
+            <input id="jPin" placeholder="4 a 6 dígitos" value="${esc(state.jPin)}" />
+            <label>Tu alias en mesa</label>
+            <input id="jAlias" placeholder="César" value="${esc(state.jAlias)}" />
+            <button class="mint" id="entrarJuez">Unirme al torneo</button>
+          </div>
+        </div>`;
+    }
+
+    function viewHome() {
+      const cards = (state.tournaments || []).map(t => `
+        <div class="item" data-open="${t.id}">
+          <div>
+            <strong>${esc(t.name)}</strong><br/>
+            <span class="pill">${esc(statusLabel(t.status))}</span>
+            <span class="pill">${esc(t.venue)}</span>
+          </div>
+          <div>PIN ${esc(t.pinDemo || "••••")}</div>
+        </div>`).join("") || "<p>Todavía no tienes torneos.</p>";
+      return `
+        <div class="card">
+          <h1>Tus torneos</h1>
+          <p>Publica, inscribe en mesa el mismo día y ármale la llave. El PIN se lo dictas a los jueces.</p>
+          <button class="primary" id="nuevo">Crear torneo</button>
+          <button class="gold" id="demo">Cargar ejemplo Callao</button>
+        </div>
+        <div class="list">${cards}</div>`;
+    }
+
+    function viewCreate() {
+      return `
+        <div class="card">
+          <h1>Nuevo torneo</h1>
+          <label>Nombre</label><input id="tName" placeholder="Punto Final Callao" />
+          <div class="row">
+            <div><label>Sede</label><input id="tVenue" placeholder="Plaza Grau" /></div>
+            <div><label>Fecha</label><input id="tDate" type="date" /></div>
+          </div>
+          <div class="row">
+            <div>
+              <label>Modo de puntaje</label>
+              <select id="tMode">
+                <option value="GANADOR_DIRECTO">Elegir ganador(es)</option>
+                <option value="NUMERICO">Números 0–10</option>
+              </select>
+            </div>
+            <div>
+              <label>Réplicas</label>
+              <select id="tRep"><option>2</option><option selected>3</option><option>4</option></select>
+            </div>
+          </div>
+          <div class="row">
+            <div>
+              <label>Jueces (impar)</label>
+              <select id="tJudges"><option>1</option><option selected>3</option><option>5</option></select>
+            </div>
+            <div>
+              <label>Fase inicial</label>
+              <select id="tPhase">
+                <option value="FILTROS">Filtros</option>
+                <option value="OCTAVOS">Octavos</option>
+                <option value="CUARTOS" selected>Cuartos</option>
+                <option value="SEMIS">Semis</option>
+                <option value="FINAL">Final</option>
+              </select>
+            </div>
+          </div>
+          <label>Tamaño de llave (8 / 16 / 32)</label>
+          <select id="tSize"><option>8</option><option>16</option><option>32</option></select>
+          <label>PIN (déjalo vacío y se genera)</label>
+          <input id="tPin" placeholder="1234" />
+          <button class="primary" id="crear">Crear borrador</button>
+          <button class="ghost" id="volver">Volver</button>
+        </div>`;
+    }
+
+    function viewDetail() {
+      const t = state.tournament;
+      const people = (state.participants || []).map(p => `
+        <div class="item">
+          <div><strong>${esc(p.artisticName)}</strong><br/><span>${esc(p.contact || "sin celular")}</span></div>
+          ${t.status === "INSCRIPCION" ? `<button class="danger" data-del="${p.id}">Quitar</button>` : ""}
+        </div>`).join("");
+      return `
+        <div class="card">
+          <h1>${esc(t.name)}</h1>
+          <span class="pill">${esc(statusLabel(t.status))}</span>
+          <span class="pill">${esc(modeLabel(t.scoringMode))}</span>
+          <span class="pill">${t.replicaCount} réplicas</span>
+          <p>${esc(t.venue)} · ${esc(t.dateIso)} · jueces ${t.judgeConnected}/${t.judgeCount}</p>
+          <p>Celular para jueces: <strong>${esc(t.organizerPhone)}</strong> · PIN: <strong>${esc(t.pinDemo)}</strong></p>
+          ${t.status === "BORRADOR" ? `<button class="primary" id="publicar">Publicar (abrir mesa)</button>` : ""}
+          ${t.status === "INSCRIPCION" ? `<button class="gold" id="cerrarIns">Cerrar inscripción y armar llave</button>` : ""}
+          ${t.status === "INSCRIPCION_CERRADA" ? `<button class="primary" id="arrancar">Arrancar torneo</button>` : ""}
+          ${t.status === "EN_CURSO" || t.status === "INSCRIPCION_CERRADA" ? `<button class="mint" id="verLlave">Ver llave</button>` : ""}
+          ${t.status !== "CERRADO" ? `<button class="ghost" id="regen">Regenerar PIN</button>` : ""}
+          ${t.status === "EN_CURSO" ? `<button class="danger" id="cerrarT">Cerrar torneo</button>` : ""}
+          <button class="ghost" id="volver">Volver</button>
+        </div>
+        ${t.status === "INSCRIPCION" ? `
+        <div class="card">
+          <h2>Inscripción en mesa</h2>
+          <p>El cobro (Yape/efectivo) es fuera de la app. Acá solo anotas al MC.</p>
+          <div class="row">
+            <div><label>Nombre artístico</label><input id="mcName" placeholder="Jaze" /></div>
+            <div><label>Celular (opcional)</label><input id="mcPhone" placeholder="999..." /></div>
+          </div>
+          <button class="primary" id="inscribir">Inscribir</button>
+        </div>` : ""}
+        <div class="card"><h2>Inscritos (${(state.participants||[]).length})</h2><div class="list">${people || "<p>Nadie aún.</p>"}</div></div>`;
+    }
+
+    function viewBracket() {
+      const t = state.bracket.tournament;
+      const phases = {};
+      for (const b of state.bracket.battles) {
+        const key = b.phase.type;
+        (phases[key] ||= []).push(b);
+      }
+      const blocks = Object.keys(phases).map(k => {
+        const items = phases[k].map(b => {
+          const a = b.mcA?.artisticName || "BYE";
+          const bname = b.mcB?.artisticName || "BYE";
+          const st = b.battle.status;
+          const can = st === "PENDIENTE" && b.mcA && b.mcB;
+          return `<div class="item" data-battle="${b.battle.id}">
+            <div><strong>${esc(a)}</strong> vs <strong>${esc(bname)}</strong><br/>
+            <span class="pill">${esc(st)}</span>
+            ${b.battle.winnerId ? `<span class="pill">Gana ${esc((b.battle.winnerId===b.mcA?.id?a:bname))}</span>` : ""}
+            </div>
+            ${can && t.status === "EN_CURSO" ? `<button class="primary" data-openb="${b.battle.id}">Abrir</button>` : ""}
+          </div>`;
+        }).join("");
+        return `<div class="card"><h2>${esc(phaseLabel(k))}</h2>${items}</div>`;
+      }).join("");
+      return `<div class="card"><h1>Llave · ${esc(t.name)}</h1>
+        <p>Solo organizador y jueces. PIN ${esc(t.pinDemo || "")} · jueces ${t.judgeConnected}/${t.judgeCount}</p>
+        <button class="ghost" id="toDetail">Ficha</button>
+      </div>${blocks}`;
+    }
+
+    function viewBattle() {
+      const v = state.battle;
+      const b = v.battle;
+      const last = b.currentReplica === v.tournamentReplicaCount || false;
+      const nRep = state.bracket?.tournament?.replicaCount || state.tournament?.replicaCount || "";
+      const clock = v.clock?.remainingS ?? 60;
+      const missing = v.missingJudgeIds?.length || 0;
+      const locked = v.scores.filter(s => s.replicaN === b.currentReplica).length;
+      return `
+        <div class="card">
+          <h1>${esc(phaseLabel(v.phase.type))}</h1>
+          <div class="clock">${clock}s</div>
+          <p>Réplica ${b.currentReplica} de ${esc(nRep)} · votos ${locked}/${v.judges.length} · faltan ${missing}</p>
+          <button class="primary" id="play">Reloj</button>
+          <button class="ghost" id="pause">Pausa</button>
+        </div>
+        <div class="card vs">
+          <div class="mc ${b.winnerId===v.mcA?.id?"win":""}"><h2>${esc(v.mcA?.artisticName)}</h2><div class="votes">${b.replicaWinsA}</div></div>
+          <div>VS</div>
+          <div class="mc ${b.winnerId===v.mcB?.id?"win":""}"><h2>${esc(v.mcB?.artisticName)}</h2><div class="votes">${b.replicaWinsB}</div></div>
+        </div>
+        <div class="card">
+          ${v.needsOrganizerTiebreak ? `<p>Empate. Elige ganador (queda como desempate del organizador).</p>
+            <button class="gold" data-pick="${v.mcA.id}">Gana ${esc(v.mcA.artisticName)}</button>
+            <button class="gold" data-pick="${v.mcB.id}">Gana ${esc(v.mcB.artisticName)}</button>` : ""}
+          ${v.suggestedWinnerId && !v.needsOrganizerTiebreak ? `<button class="primary" id="confirmar">Confirmar ganador</button>` : ""}
+          <button class="danger" id="anular">Anular batalla</button>
+          <button class="ghost" id="verLlave">Volver a la llave</button>
+        </div>`;
+    }
+
+    function viewJudge() {
+      const t = state.me?.tournament;
+      const v = state.battle;
+      if (!v) {
+        return `<div class="card"><h1>Juez listo</h1><p>Esperando que el organizador abra la batalla. Torneo: <strong>${esc(t?.name || "")}</strong></p></div>`;
+      }
+      const b = v.battle;
+      const mode = t?.scoringMode || state.me.tournament.scoringMode;
+      const last = b.currentReplica >= (t?.replicaCount || 99);
+      const already = v.scores.some(s => s.judgeId === state.me.judge.id && s.replicaN === b.currentReplica);
+      const numeric = mode === "NUMERICO";
+      return `
+        <div class="card">
+          <h1>Réplica ${b.currentReplica} / ${t.replicaCount}</h1>
+          <div class="clock">${v.clock?.remainingS ?? "—"}s</div>
+          <p>${esc(v.mcA.artisticName)} vs ${esc(v.mcB.artisticName)}</p>
+          ${already ? "<div class='ok'>Voto cerrado. Esperando al resto del panel.</div>" : ""}
+        </div>
+        ${already ? "" : numeric ? `
+          <div class="card row">
+            <div><label>${esc(v.mcA.artisticName)} (0–10)</label><input id="sa" type="number" min="0" max="10" step="0.5" value="8" /></div>
+            <div><label>${esc(v.mcB.artisticName)} (0–10)</label><input id="sb" type="number" min="0" max="10" step="0.5" value="8" /></div>
+          </div>
+          <button class="primary" id="votarNum">Cerrar voto</button>
+        ` : `
+          <div class="card">
+            <button class="primary" data-vote="A">Gana ${esc(v.mcA.artisticName)}</button>
+            <button class="primary" data-vote="B">Gana ${esc(v.mcB.artisticName)}</button>
+            ${last ? "<p>Última réplica: no hay réplica extra.</p>" : `<button class="gold" data-vote="REPLICA">Réplica extra</button>`}
+          </div>
+        `}`;
+    }
+
+    function bind() {
+      $("#btnSalir").onclick = () => { clearSession(); state.view = "home"; render(); };
+      const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+      on("pedirOtp", async () => {
+        try {
+          state.orgName = $("#orgName").value;
+          state.orgPhone = $("#orgPhone").value;
+          const r = await api("/api/auth/request-otp", { method: "POST", body: { phone: state.orgPhone, name: state.orgName } });
+          state.otp = r.demoOtp; state.phone = r.phoneE164; state.notice = "Código demo: " + r.demoOtp; render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("entrarOrg", async () => {
+        try {
+          state.orgName = $("#orgName")?.value || state.orgName;
+          state.orgPhone = $("#orgPhone")?.value || state.orgPhone;
+          const auth = await api("/api/auth/verify-otp", { method: "POST", body: { phone: state.orgPhone || $("#orgPhone").value, otp: $("#orgOtp").value } });
+          setSession(auth); state.me = await api("/api/me"); await loadTournaments(); state.view = "home"; render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("entrarJuez", async () => {
+        try {
+          state.jPhone = $("#jPhone").value; state.jPin = $("#jPin").value; state.jAlias = $("#jAlias").value;
+          const auth = await api("/api/join", { method: "POST", body: { organizerPhone: state.jPhone, pin: state.jPin, alias: state.jAlias } });
+          setSession(auth); state.me = await api("/api/me"); state.view = "judge"; await loadJudgeLive();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("nuevo", () => { state.view = "create"; render(); });
+      on("volver", async () => { await loadTournaments(); state.view = "home"; render(); });
+      on("demo", async () => {
+        try { await api("/api/tournaments/demo", { method: "POST" }); await loadTournaments(); state.notice = "Torneo de ejemplo listo."; render(); }
+        catch (e) { state.error = e.message; render(); }
+      });
+      on("crear", async () => {
+        try {
+          const body = {
+            name: $("#tName").value, venue: $("#tVenue").value, dateIso: $("#tDate").value,
+            scoringMode: $("#tMode").value, replicaCount: Number($("#tRep").value),
+            judgeCount: Number($("#tJudges").value), initialPhase: $("#tPhase").value,
+            bracketSize: Number($("#tSize").value), pin: $("#tPin").value || null,
+          };
+          const t = await api("/api/tournaments", { method: "POST", body });
+          state.tournament = t; state.participants = []; state.view = "detail"; connectWs(t.id); render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("publicar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/publish`, { method: "POST" }); state.notice = "Mesa abierta. Dicta tu número y el PIN."; connectWs(state.tournament.id); render(); } catch (e) { state.error = e.message; render(); } });
+      on("cerrarIns", async () => { try { state.bracket = await api(`/api/tournaments/${state.tournament.id}/close-inscription`, { method: "POST" }); state.tournament = state.bracket.tournament; state.view = "bracket"; connectWs(state.tournament.id); render(); } catch (e) { state.error = e.message; render(); } });
+      on("arrancar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/start`, { method: "POST" }); await loadBracket(state.tournament.id); } catch (e) { state.error = e.message; render(); } });
+      on("verLlave", async () => { try { await loadBracket(state.tournament.id || state.bracket.tournament.id); } catch (e) { state.error = e.message; render(); } });
+      on("regen", async () => { try { const r = await api(`/api/tournaments/${state.tournament.id}/pin`, { method: "POST" }); state.tournament.pinDemo = r.pin; state.notice = "Nuevo PIN: " + r.pin; render(); } catch (e) { state.error = e.message; render(); } });
+      on("cerrarT", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/close`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
+      on("inscribir", async () => {
+        try {
+          const r = await api(`/api/tournaments/${state.tournament.id}/participants`, { method: "POST", body: { artisticName: $("#mcName").value, contact: $("#mcPhone").value || null } });
+          if (r.warning) state.notice = r.warning.warning;
+          state.participants = await api(`/api/tournaments/${state.tournament.id}/participants`);
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("toDetail", async () => {
+        state.tournament = await api("/api/tournaments/" + state.bracket.tournament.id);
+        state.participants = await api("/api/tournaments/" + state.tournament.id + "/participants");
+        state.view = "detail"; connectWs(state.tournament.id); render();
+      });
+      on("play", async () => { try { state.battle = await api(`/api/battles/${state.battle.battle.id}/clock/start`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
+      on("pause", async () => { try { state.battle = await api(`/api/battles/${state.battle.battle.id}/clock/pause`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
+      on("confirmar", async () => { try { state.battle = await api(`/api/battles/${state.battle.battle.id}/confirm`, { method: "POST", body: {} }); state.notice = "Acta cerrada."; await loadBracket(state.battle.battle.tournamentId); } catch (e) { state.error = e.message; render(); } });
+      on("anular", async () => {
+        const reason = prompt("Motivo de anulación");
+        if (!reason) return;
+        try { state.battle = await api(`/api/battles/${state.battle.battle.id}/annul`, { method: "POST", body: { reason } }); await loadBracket(state.battle.battle.tournamentId); } catch (e) { state.error = e.message; render(); }
+      });
+      on("votarNum", async () => {
+        try {
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/scores`, { method: "POST", body: { replicaN: state.battle.battle.currentReplica, scoreA: Number($("#sa").value), scoreB: Number($("#sb").value) } });
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-open]").forEach(el => el.onclick = async () => {
+        try {
+          const id = el.getAttribute("data-open");
+          state.tournament = await api("/api/tournaments/" + id);
+          state.participants = await api("/api/tournaments/" + id + "/participants");
+          state.view = "detail"; connectWs(id); render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-del]").forEach(el => el.onclick = async (ev) => {
+        ev.stopPropagation();
+        await api(`/api/tournaments/${state.tournament.id}/participants/${el.getAttribute("data-del")}`, { method: "DELETE" });
+        state.participants = await api(`/api/tournaments/${state.tournament.id}/participants`);
+        render();
+      });
+      document.querySelectorAll("[data-openb]").forEach(el => el.onclick = async (ev) => {
+        ev.stopPropagation();
+        try {
+          state.battle = await api(`/api/battles/${el.getAttribute("data-openb")}/open`, { method: "POST" });
+          state.view = "battle"; connectWs(state.battle.battle.tournamentId); render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-battle]").forEach(el => el.onclick = async () => {
+        state.battle = await api("/api/battles/" + el.getAttribute("data-battle"));
+        state.view = "battle"; render();
+      });
+      document.querySelectorAll("[data-pick]").forEach(el => el.onclick = async () => {
+        try {
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/confirm`, { method: "POST", body: { winnerId: el.getAttribute("data-pick") } });
+          await loadBracket(state.battle.battle.tournamentId);
+        } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-vote]").forEach(el => el.onclick = async () => {
+        try {
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/scores`, { method: "POST", body: { replicaN: state.battle.battle.currentReplica, vote: el.getAttribute("data-vote") } });
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+    }
+
+    boot();
+  </script>
+</body>
+</html>
