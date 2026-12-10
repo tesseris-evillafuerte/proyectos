@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="es-PE">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Torneo</title>
+  <link rel="icon" href="/web/favicon.svg" type="image/svg+xml" />
+  <style>
+    :root {
+      --bg: #f7f6f3;
+      --card: #ffffff;
+      --line: #e4e2dc;
+      --text: #171717;
+      --muted: #6b6b6b;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { min-height: 100vh; }
+    header.app {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 16px 20px; border-bottom: 1px solid var(--line);
+    }
+    .brand { font-size: 18px; font-weight: 600; }
+    main { max-width: 560px; margin: 0 auto; padding: 28px 20px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 12px; }
+    h1, h2 { font-weight: 600; margin: 0 0 10px; letter-spacing: -0.02em; }
+    h1 { font-size: 28px; }
+    h2 { font-size: 18px; }
+    p { color: var(--muted); line-height: 1.45; }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 6px; }
+    input, select, textarea {
+      width: 100%; background: #fff; color: var(--text); border: 1px solid var(--line);
+      border-radius: 10px; padding: 12px 14px; font: inherit;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 700px) { .row { grid-template-columns: 1fr; } }
+    button, .btn {
+      border: 0; border-radius: 10px; padding: 12px 16px; font-weight: 600; cursor: pointer;
+      font-family: inherit; margin: 6px 6px 0 0;
+    }
+    .primary { background: var(--text); color: #fff; }
+    .gold { background: var(--text); color: #fff; }
+    .mint { background: var(--text); color: #fff; }
+    .ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    .danger { background: transparent; color: #8b1e2d; border: 1px solid var(--line); }
+    .choice {
+      display: block; width: 100%; text-align: left; background: #fff;
+      border: 1px solid var(--line); border-radius: 16px; padding: 28px 22px;
+      font-size: 22px; font-weight: 600; margin: 0 0 12px;
+    }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #fff; color: var(--muted); border: 1px solid var(--line); margin: 0 6px 6px 0; }
+    .err { background: #fff; color: #8b1e2d; border: 1px solid var(--line); padding: 10px 12px; border-radius: 10px; margin: 10px 0; }
+    .ok { background: #fff; color: var(--text); border: 1px solid var(--line); padding: 10px 12px; border-radius: 10px; margin: 10px 0; }
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .item { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 14px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; background: #fff; }
+    .person { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
+    .row-person { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
+    .row-person + .row-person { border-top: 1px solid var(--line); }
+    .card-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+    .row-person .danger { flex-shrink: 0; margin: 0; }
+    #mcPhotoHint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+    .vs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; text-align: center; }
+    .mc { background: #fff; border-radius: 14px; padding: 16px; border: 1px solid var(--line); }
+    .mc.win { border-color: var(--text); }
+    .clock { font-size: 48px; text-align: center; font-weight: 600; }
+    .hidden { display: none !important; }
+    .votes { font-weight: 600; }
+    footer { text-align: center; color: var(--muted); font-size: 12px; padding: 24px; }
+  </style>
+</head>
+<body>
+  <header class="app">
+    <div class="brand">Torneo</div>
+    <div>
+      <span id="who" class="pill"></span>
+      <button class="ghost" id="btnSalir" type="button">Salir</button>
+    </div>
+  </header>
+  <main id="app"></main>
+  <footer></footer>
+  <script>
+    const $ = (sel, el = document) => el.querySelector(sel);
+    const PHASES = [
+      { type: "FILTROS", groupSize: 4, advanceCount: 2, replicaCount: 3, selectionType: "PUNTAJE" },
+      { type: "OCTAVOS", groupSize: 3, advanceCount: 1, replicaCount: 3, selectionType: "SELECCION_DIRECTA" },
+      { type: "CUARTOS", groupSize: 2, advanceCount: 1, replicaCount: 3, selectionType: "SELECCION_DIRECTA" },
+      { type: "SEMIS", groupSize: 2, advanceCount: 1, replicaCount: 3, selectionType: "SELECCION_DIRECTA" },
+      { type: "FINAL", groupSize: 2, advanceCount: 1, replicaCount: 3, selectionType: "SELECCION_DIRECTA" },
+    ];
+    const state = {
+      token: null,
+      orgToken: localStorage.getItem("tf_org_token"),
+      judgeToken: localStorage.getItem("tf_judge_token"),
+      role: localStorage.getItem("tf_role"),
+      view: "pick",
+      me: null,
+      tournaments: [],
+      tournament: null,
+      bracket: null,
+      battle: null,
+      selectedPhaseId: null,
+      participants: [],
+      error: "",
+      notice: "",
+      otp: "",
+      phone: "",
+      orgName: "",
+      orgPhone: "",
+      jPhone: "",
+      jPin: "",
+      jAlias: "",
+      ws: null,
+    };
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    function statusLabel(s) {
+      return ({
+        BORRADOR: "Borrador",
+        INSCRIPCION: "Inscripción en mesa",
+        INSCRIPCION_CERRADA: "Llave armada",
+        EN_CURSO: "En curso",
+        CERRADO: "Cerrado",
+      })[s] || s;
+    }
+    function phaseLabel(s) {
+      return ({ FILTROS: "Filtros", LLAVE_32: "Llave de 32", OCTAVOS: "Octavos", CUARTOS: "Cuartos", SEMIS: "Semis", FINAL: "Final" })[s] || s;
+    }
+    function selLabel(s) {
+      return (s === "SELECCION_DIRECTA" || s === "DECISION_POR_FILTRO") ? "Selección directa" : "Puntaje";
+    }
+    function isFiltros(type) { return type === "FILTROS"; }
+    function unitSingular(type) { return isFiltros(type) ? "grupo" : "llave"; }
+    function unitPlural(type) { return isFiltros(type) ? "grupos" : "llaves"; }
+    function unitTitle(type, i) { return isFiltros(type) ? `Grupo ${i}` : `Llave ${i}`; }
+    function sizeLine(type, size, advance, sel) {
+      return `${isFiltros(type) ? "Grupos" : "Llaves"} de ${size} · pasan ${advance} · ${selLabel(sel)}`;
+    }
+    function unitNotOpen(type) { return isFiltros(type) ? "Este grupo no está abierto." : "Esta llave no está abierta."; }
+    function unitPendingOpen(type) { return isFiltros(type) ? "El organizador todavía no abre este grupo." : "El organizador todavía no abre esta llave."; }
+    let pendingPhotoFile = null;
+    const AVATAR_PALETTE = ["#5B8A72", "#6B6E9B", "#B07A4A", "#8A5B6A", "#4A7A8A", "#8A7A4A", "#6A5B8A", "#5B7A5B"];
+    function avatarColor(key) {
+      let h = 0;
+      for (const c of String(key || "")) h = (h * 31 + c.charCodeAt(0)) | 0;
+      return AVATAR_PALETTE[Math.abs(h) % AVATAR_PALETTE.length];
+    }
+    function avatarHtml(p) {
+      if (p?.photoUrl) return `<img class="avatar" src="${esc(p.photoUrl)}" alt="" />`;
+      const fill = avatarColor(p?.id || p?.artisticName || "");
+      return `<div class="avatar" style="background:${fill}" aria-hidden="true">
+        <svg viewBox="0 0 40 40" width="28" height="28" fill="#fff"><circle cx="20" cy="14" r="8"/><ellipse cx="20" cy="38" rx="14" ry="13"/></svg>
+      </div>`;
+    }
+    function personRow(p, rightHtml = "") {
+      return `<div class="row-person">
+        <div class="person">${avatarHtml(p)}<strong>${esc(p?.artisticName || "")}</strong></div>
+        ${rightHtml}
+      </div>`;
+    }
+
+    async function api(path, opts = {}) {
+      const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+      if (state.token) headers.Authorization = "Bearer " + state.token;
+      const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+      if (res.status === 204) return null;
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
+      if (!res.ok) throw new Error(data?.error || ("Error " + res.status));
+      return data;
+    }
+
+    function setOrgSession(auth) {
+      state.token = auth.token;
+      state.orgToken = auth.token;
+      state.role = "ORGANIZADOR";
+      localStorage.setItem("tf_token", auth.token);
+      localStorage.setItem("tf_org_token", auth.token);
+      localStorage.setItem("tf_role", "ORGANIZADOR");
+    }
+    function setJudgeSession(auth) {
+      state.token = auth.token;
+      state.judgeToken = auth.token;
+      state.role = "JUEZ";
+      localStorage.setItem("tf_token", auth.token);
+      localStorage.setItem("tf_judge_token", auth.token);
+      localStorage.setItem("tf_role", "JUEZ");
+    }
+    function useOrgToken() {
+      if (!state.orgToken) return false;
+      state.token = state.orgToken;
+      state.role = "ORGANIZADOR";
+      localStorage.setItem("tf_token", state.orgToken);
+      localStorage.setItem("tf_role", "ORGANIZADOR");
+      return true;
+    }
+    function toPick() {
+      state.view = "pick";
+      state.me = null;
+      state.tournament = null;
+      state.bracket = null;
+      state.battle = null;
+      state.token = state.orgToken;
+      if (state.ws) { state.ws.close(); state.ws = null; }
+    }
+
+    function connectWs(tournamentId) {
+      if (!state.token || !tournamentId) return;
+      if (state.ws) state.ws.close();
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/api/ws?token=${encodeURIComponent(state.token)}&tournamentId=${encodeURIComponent(tournamentId)}`);
+      ws.onmessage = async () => {
+        if ((state.view === "home" || state.view === "inscriptions") && state.tournament) {
+          state.tournament = await api("/api/tournaments/" + state.tournament.id);
+          state.participants = await api("/api/tournaments/" + state.tournament.id + "/participants");
+          render();
+        }
+        if (state.view === "phase" && state.tournament) await loadPhase(state.selectedPhaseId, false);
+        if (state.view === "battle" && state.battle) {
+          state.battle = await api("/api/battles/" + state.battle.battle.id);
+          render();
+        }
+        if (state.view === "judge") await loadJudgeLive(false);
+        if (state.view === "judgeGroups") await loadJudgeGroups(false);
+      };
+      state.ws = ws;
+    }
+
+    async function boot() {
+      state.view = "pick";
+      render();
+    }
+
+    async function enterOrganizer() {
+      if (!useOrgToken()) { state.view = "orgLogin"; render(); return; }
+      try {
+        state.me = await api("/api/me");
+        state.view = "hub";
+        render();
+      } catch {
+        state.orgToken = null;
+        localStorage.removeItem("tf_org_token");
+        state.token = null;
+        state.view = "orgLogin";
+        render();
+      }
+    }
+
+    async function loadTournaments() {
+      state.tournaments = await api("/api/tournaments");
+    }
+
+    async function openTournament(id) {
+      state.tournament = await api("/api/tournaments/" + id);
+      state.participants = await api("/api/tournaments/" + id + "/participants");
+      try { state.bracket = await api("/api/tournaments/" + id + "/bracket"); } catch { state.bracket = null; }
+      state.view = "home";
+      connectWs(id);
+      render();
+    }
+
+    async function loadPhase(phaseId, rerender = true) {
+      const id = state.tournament.id;
+      state.bracket = await api("/api/tournaments/" + id + "/bracket");
+      state.tournament = state.bracket.tournament;
+      state.selectedPhaseId = phaseId;
+      connectWs(id);
+      state.view = "phase";
+      if (rerender) render();
+    }
+
+    async function loadJudgeLive(rerender = true) {
+      try { state.battle = await api("/api/live"); } catch { state.battle = null; }
+      if (state.me?.tournament) connectWs(state.me.tournament.id);
+      if (rerender) render();
+    }
+
+    async function loadJudgeGroups(rerender = true) {
+      try { state.battle = await api("/api/live"); } catch { state.battle = null; }
+      const tid = state.me?.tournament?.id;
+      if (tid) {
+        try { state.bracket = await api("/api/tournaments/" + tid + "/bracket"); }
+        catch { state.bracket = null; }
+        connectWs(tid);
+      }
+      state.view = "judgeGroups";
+      if (rerender) render();
+    }
+
+    function render() {
+      const landing = state.view === "pick" || state.view === "orgLogin" || state.view === "judgeJoin";
+      $("#who").textContent = (!landing && state.me)
+        ? (state.me.organizer ? state.me.organizer.name : (state.me.judge?.alias || "Juez"))
+        : "";
+      const who = $("#who");
+      if (who) who.style.display = (!landing && state.me) ? "" : "none";
+      const salir = $("#btnSalir");
+      if (salir) salir.style.display = landing ? "none" : "";
+      const header = document.querySelector("header.app");
+      if (header) header.style.display = landing ? "none" : "";
+      const root = $("#app");
+      const err = state.error ? `<div class="err">${esc(state.error)}</div>` : "";
+      const notice = state.notice ? `<div class="ok">${esc(state.notice)}</div>` : "";
+      state.error = ""; state.notice = "";
+      let html = err + notice;
+      if (state.view === "pick") html += viewPick();
+      else if (state.view === "orgLogin") html += viewOrgLogin();
+      else if (state.view === "judgeJoin") html += viewJudgeJoin();
+      else if (state.view === "judge") html += viewJudge();
+      else if (state.me?.role === "JUEZ") html += viewJudgeGroups();
+      else if (state.view === "hub") html += viewHub();
+      else if (state.view === "create") html += viewCreate();
+      else if (state.view === "tournaments") html += viewTournaments();
+      else if (state.view === "home") html += viewHome();
+      else if (state.view === "inscriptions") html += viewInscriptions();
+      else if (state.view === "phase") html += viewPhase();
+      else if (state.view === "battle") html += viewBattle();
+      else html += viewHub();
+      root.innerHTML = html;
+      bind();
+    }
+
+    function viewPick() {
+      return `
+        <h1>Torneo</h1>
+        <button class="choice" id="irOrg" type="button">Organizador</button>
+        <button class="choice" id="irJuez" type="button">Juez</button>`;
+    }
+
+    function viewOrgLogin() {
+      return `
+        <button class="ghost" id="volverPick">Volver</button>
+        <div class="card">
+          <h1>Organizador</h1>
+          <label>Nombre</label>
+          <input id="orgName" value="${esc(state.orgName)}" />
+          <label>Celular</label>
+          <input id="orgPhone" placeholder="999 111 222" value="${esc(state.orgPhone)}" />
+          <button class="primary" id="pedirOtp">Pedir código</button>
+          <label>Código</label>
+          <input id="orgOtp" placeholder="000000" value="${esc(state.otp)}" />
+          <button class="primary" id="entrarOrg">Entrar</button>
+        </div>`;
+    }
+
+    function viewJudgeJoin() {
+      return `
+        <button class="ghost" id="volverPick">Volver</button>
+        <div class="card">
+          <h1>Juez</h1>
+          <label>Celular del organizador</label>
+          <input id="jPhone" placeholder="999 111 222" value="${esc(state.jPhone)}" />
+          <label>PIN</label>
+          <input id="jPin" value="${esc(state.jPin)}" />
+          <label>Tu alias</label>
+          <input id="jAlias" value="${esc(state.jAlias)}" />
+          <button class="primary" id="entrarJuez">Entrar</button>
+        </div>`;
+    }
+
+    function viewHub() {
+      return `
+        <button class="ghost" id="volverPick">Volver</button>
+        <h1>Organizador</h1>
+        <button class="choice" id="irCrear" type="button">Crear torneo</button>
+        <button class="choice" id="irTorneos" type="button">Torneos</button>`;
+    }
+
+    function viewTournaments() {
+      const cards = (state.tournaments || []).map(t => `
+        <div class="card">
+          <strong>${esc(t.name)}</strong>
+          <p>${esc(statusLabel(t.status))}</p>
+          <button class="primary" data-entrar="${t.id}">Entrar</button>
+        </div>`).join("") || "<p>Todavía no tienes torneos.</p>";
+      return `
+        <button class="ghost" id="volverHub">Volver</button>
+        <h1>Torneos</h1>
+        ${cards}`;
+    }
+
+    function viewJudgeGroups() {
+      const t = state.me?.tournament || state.bracket?.tournament;
+      const battles = state.bracket?.battles || [];
+      const live = battles.filter(b => b.battle.status === "ABIERTA");
+      const pending = battles.filter(b => b.battle.status === "PENDIENTE");
+      const groups = live.length ? live : (pending.length ? pending : battles);
+      const phaseType = groups[0]?.phase?.type || state.bracket?.phases?.[0]?.type || "FILTROS";
+      const items = groups.map((b, i) => {
+        const members = (b.mcs && b.mcs.length ? b.mcs : [b.mcA, b.mcB].filter(Boolean));
+        const rows = members.length ? members.map(m => personRow(m)).join("") : `<p>BYE</p>`;
+        return `<div class="card" data-judge-group="${b.battle.id}"><h2>${esc(unitTitle(b.phase?.type || phaseType, i + 1))}</h2>${rows}</div>`;
+      }).join("");
+      return `
+        <div class="card">
+          <h1>${isFiltros(phaseType) ? "Grupos" : "Llaves"}</h1>
+          <p>${esc(t?.name || "")}</p>
+        </div>
+        <div class="list">${items || `<p>Todavía no hay ${unitPlural(phaseType)}.</p>`}</div>`;
+    }
+
+    function viewCreate() {
+      const blocks = PHASES.map((p, i) => `
+        <div class="card">
+          <label><input type="checkbox" class="phOn" data-i="${i}" checked /> ${esc(phaseLabel(p.type))}</label>
+          <div class="row">
+            <div><label>${isFiltros(p.type) ? "MCs por grupo" : "MCs por llave"}</label>
+              <select class="phGroup" data-i="${i}">${[2,3,4,5,6].map(n => `<option ${n===p.groupSize?"selected":""}>${n}</option>`).join("")}</select></div>
+            <div><label>Cuántos pasan</label>
+              <select class="phAdv" data-i="${i}">${Array.from({length: p.groupSize-1}, (_,k)=>k+1).map(n => `<option ${n===p.advanceCount?"selected":""}>${n}</option>`).join("")}</select></div>
+          </div>
+          <div class="row">
+            <div><label>Réplicas</label>
+              <select class="phRep" data-i="${i}">${[1,2,3,4].map(n => `<option ${n===p.replicaCount?"selected":""}>${n}</option>`).join("")}</select></div>
+            <div><label>Selección</label>
+              <select class="phSel" data-i="${i}">
+                <option value="PUNTAJE" ${p.selectionType==="PUNTAJE"?"selected":""}>Puntaje</option>
+                <option value="SELECCION_DIRECTA" ${p.selectionType==="SELECCION_DIRECTA"?"selected":""}>Selección directa</option>
+              </select></div>
+          </div>
+        </div>`).join("");
+      return `
+        <button class="ghost" id="volverHub">Volver</button>
+        <h1>Crear torneo</h1>
+        <label>Nombre</label><input id="tName" placeholder="Punto Final Callao" />
+        ${blocks}
+        <button class="primary" id="crear">Crear</button>`;
+    }
+
+    function viewHome() {
+      const t = state.tournament;
+      const phases = (t.phasesConfig || []).filter(p => p.enabled);
+      const phaseCards = phases.map(p => {
+        const id = (state.bracket?.phases || []).find(x => x.type === p.type)?.id || "";
+        return `<button class="choice" data-phase="${id}" ${id ? "" : "disabled"}>${esc(phaseLabel(p.type))}<br/><span style="font-size:14px;font-weight:400;color:var(--muted)">${esc(sizeLine(p.type, p.groupSize, p.advanceCount, p.selectionType))}</span></button>`;
+      }).join("");
+      return `
+        <button class="ghost" id="volverLista">Volver</button>
+        <div class="card">
+          <h1>${esc(t.name)}</h1>
+          <span class="pill">${esc(statusLabel(t.status))}</span>
+          <span class="pill">PIN ${esc(t.pinDemo)}</span>
+          <p>Celular jueces: ${esc(t.organizerPhone)}</p>
+          ${t.status === "BORRADOR" ? `<button class="primary" id="publicar">Publicar</button>` : ""}
+          ${t.status === "INSCRIPCION" ? `<button class="gold" id="cerrarIns">Cerrar inscripción</button>` : ""}
+          ${t.status === "INSCRIPCION_CERRADA" ? `<button class="primary" id="arrancar">Arrancar torneo</button>` : ""}
+        </div>
+        <button class="choice" id="irInscripciones">Inscripciones</button>
+        ${phaseCards}`;
+    }
+
+    function viewInscriptions() {
+      const t = state.tournament;
+      const people = (state.participants || []).map(p => `
+        <div class="card">${personRow(p, t.status === "INSCRIPCION" ? `<button class="danger" data-del="${p.id}">Eliminar</button>` : "")}</div>`).join("") || "<p>Nadie inscrito todavía.</p>";
+      return `
+        <button class="ghost" id="toHome">Volver</button>
+        <h1>Inscripciones</h1>
+        ${t.status === "INSCRIPCION" ? `
+        <div class="card">
+          <label>Nombre artístico</label><input id="mcName" />
+          <label>Celular (opcional)</label><input id="mcPhone" />
+          <label>Foto (opcional)</label>
+          <div class="row">
+            <button type="button" class="ghost" id="mcPhotoCam">Cámara</button>
+            <button type="button" class="ghost" id="mcPhotoFile">Archivo</button>
+          </div>
+          <input id="mcPhotoCapture" type="file" accept="image/*" capture="environment" class="hidden" />
+          <input id="mcPhoto" type="file" accept="image/*" class="hidden" />
+          <p id="mcPhotoHint">${pendingPhotoFile ? "Foto lista: " + esc(pendingPhotoFile.name) : "Cámara o un archivo"}</p>
+          <button class="primary" id="inscribir">Agregar</button>
+        </div>` : ""}
+        ${people}`;
+    }
+
+    function viewPhase() {
+      const ph = (state.bracket?.phases || []).find(p => p.id === state.selectedPhaseId) || (state.bracket?.phases || [])[0];
+      const groups = (state.bracket?.battles || []).filter(b => !ph || b.phase.id === ph.id);
+      const phaseType = ph?.type || "";
+      const items = groups.map((b, i) => {
+        const members = (b.mcs && b.mcs.length ? b.mcs : [b.mcA, b.mcB].filter(Boolean));
+        const can = b.battle.status === "PENDIENTE" && members.length >= 2 && state.bracket.tournament.status === "EN_CURSO";
+        const rows = members.length ? members.map(m => personRow(m)).join("") : `<p>BYE</p>`;
+        const action = can
+          ? `<button class="primary" data-openb="${b.battle.id}">Abrir</button>`
+          : `<button class="ghost" data-battle="${b.battle.id}">Ver</button>`;
+        return `<div class="card"><h2>${esc(unitTitle(phaseType, i + 1))}</h2>${rows}<div class="card-foot">${action}</div></div>`;
+      }).join("") || `<p>Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.</p>`;
+      return `
+        <button class="ghost" id="toHome">Volver</button>
+        <h1>${esc(phaseLabel(phaseType))}</h1>
+        <p>${esc(sizeLine(phaseType, ph?.groupSize || 2, ph?.advanceCount || 1, ph?.selectionType))}</p>
+        ${items}`;
+    }
+
+    function viewBattle() {
+      const v = state.battle;
+      const b = v.battle;
+      const clock = v.clock?.remainingS ?? 60;
+      const missing = v.missingJudgeIds?.length || 0;
+      const mcs = v.mcs && v.mcs.length ? v.mcs : [v.mcA, v.mcB].filter(Boolean);
+      const sel = v.selectionType || v.filterAdvanceMode;
+      const directa = sel === "SELECCION_DIRECTA" || sel === "DECISION_POR_FILTRO";
+      return `
+        <div class="card">
+          <h1>${esc(phaseLabel(v.phase.type))}</h1>
+          <div class="clock">${clock}s</div>
+          <p>Faltan ${missing} votos</p>
+          <button class="primary" id="play">Reloj</button>
+          <button class="ghost" id="pause">Pausa</button>
+        </div>
+        <div class="card">${mcs.map(m => `<p><strong>${esc(m.artisticName)}</strong> · ${v.totalsByMc?.[m.id] ?? 0}</p>`).join("")}</div>
+        <div class="card">
+          ${directa && v.needsOrganizerTiebreak ? mcs.map(m => `<button class="gold" data-pass="${m.id}">Pasa ${esc(m.artisticName)}</button>`).join("") : ""}
+          ${directa && v.suggestedPassIds?.length && !v.needsOrganizerTiebreak ? `<button class="primary" id="confirmarFiltro">Confirmar quién pasa</button>` : ""}
+          ${!directa && missing === 0 && v.scores.length ? `<button class="primary" id="confirmarFiltro">Cerrar ${unitSingular(v.phase.type)}</button>` : ""}
+        </div>
+        <button class="danger" id="anular">Anular batalla</button>
+        <button class="ghost" id="toPhase">Volver a ${unitPlural(v.phase.type)}</button>`;
+    }
+
+    function viewJudge() {
+      const v = state.battle;
+      const phaseType = v?.phase?.type || "FILTROS";
+      const back = isFiltros(phaseType) ? "Grupos" : "Llaves";
+      if (!v) {
+        return `<div class="card"><h1>${back}</h1><p>${unitNotOpen(phaseType)}</p><button class="ghost" id="verGrupos">Volver a ${unitPlural(phaseType)}</button></div>`;
+      }
+      const already = v.scores.some(s => s.judgeId === state.me.judge.id && s.replicaN === v.battle.currentReplica);
+      const mcs = v.mcs && v.mcs.length ? v.mcs : [v.mcA, v.mcB].filter(Boolean);
+      const sel = v.selectionType || v.filterAdvanceMode;
+      const last = v.battle.currentReplica >= (v.replicaCount || 1);
+      const unitCap = isFiltros(phaseType) ? "Grupo" : "Llave";
+      if (sel === "PUNTAJE") {
+        return `<button class="ghost" id="verGrupos">${back}</button>
+          <div class="card"><h1>${unitCap} · puntaje</h1>
+          ${already ? "<div class='ok'>Voto cerrado.</div>" : mcs.map(m => `<label>${esc(m.artisticName)} 0–10</label><input class="fs" data-mc="${m.id}" type="number" min="0" max="10" step="0.5" value="8" />`).join("")}
+          ${already ? "" : `<button class="primary" id="votarFiltroPuntaje">Cerrar puntaje</button>`}
+        </div>`;
+      }
+      const n = v.advanceCount || 1;
+      return `<button class="ghost" id="verGrupos">${back}</button>
+        <div class="card"><h1>${unitCap} · selección directa</h1>
+        <p>Marca quién pasa (pasan ${n}).</p>
+        ${already ? "<div class='ok'>Voto cerrado.</div>" : mcs.map(m => `<label><input type="checkbox" class="fp" value="${m.id}"/> ${esc(m.artisticName)}</label><br/>`).join("")}
+        ${already || last ? "" : `<button class="gold" id="votarReplica">Réplica extra</button>`}
+        ${already ? "" : `<button class="primary" id="votarFiltroPass">Cerrar decisión</button>`}
+        ${last ? "<p>Última réplica: no hay réplica extra.</p>" : ""}
+        </div>`;
+    }
+
+    function collectPhases() {
+      return PHASES.map((p, i) => {
+        const on = document.querySelector(`.phOn[data-i="${i}"]`)?.checked;
+        const g = Number(document.querySelector(`.phGroup[data-i="${i}"]`)?.value || p.groupSize);
+        const a = Number(document.querySelector(`.phAdv[data-i="${i}"]`)?.value || p.advanceCount);
+        return {
+          type: p.type,
+          enabled: !!on,
+          groupSize: g,
+          advanceCount: Math.min(a, g - 1),
+          replicaCount: Number(document.querySelector(`.phRep[data-i="${i}"]`)?.value || p.replicaCount),
+          selectionType: document.querySelector(`.phSel[data-i="${i}"]`)?.value || p.selectionType,
+        };
+      });
+    }
+
+    function bind() {
+      $("#btnSalir").onclick = () => { toPick(); render(); };
+      const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+      on("irOrg", () => enterOrganizer());
+      on("irJuez", () => { state.view = "judgeJoin"; render(); });
+      on("volverPick", () => { toPick(); render(); });
+      on("volverHub", () => { state.view = "hub"; render(); });
+      on("irCrear", () => { state.view = "create"; render(); });
+      on("irTorneos", async () => { try { await loadTournaments(); state.view = "tournaments"; render(); } catch (e) { state.error = e.message; render(); } });
+      on("volverLista", async () => { await loadTournaments(); state.view = "tournaments"; render(); });
+      on("irInscripciones", () => { state.view = "inscriptions"; render(); });
+      on("toHome", () => { state.view = "home"; render(); });
+      on("toPhase", () => { state.view = "phase"; render(); });
+      on("verGrupos", async () => { await loadJudgeGroups(); });
+      on("pedirOtp", async () => {
+        try {
+          state.orgName = $("#orgName").value;
+          state.orgPhone = $("#orgPhone").value;
+          const r = await api("/api/auth/request-otp", { method: "POST", body: { phone: state.orgPhone, name: state.orgName } });
+          state.otp = r.demoOtp; state.phone = r.phoneE164; state.notice = "Código demo: " + r.demoOtp;
+          const otpEl = $("#orgOtp");
+          if (otpEl) otpEl.value = r.demoOtp;
+          document.querySelectorAll("#app > .ok, #app > .err").forEach(n => n.remove());
+          $("#app").insertAdjacentHTML("afterbegin", `<div class="ok">${esc(state.notice)}</div>`);
+          state.notice = "";
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("entrarOrg", async () => {
+        try {
+          state.orgName = $("#orgName")?.value || state.orgName;
+          state.orgPhone = $("#orgPhone")?.value || state.orgPhone;
+          const auth = await api("/api/auth/verify-otp", { method: "POST", body: { phone: state.orgPhone || $("#orgPhone").value, otp: $("#orgOtp").value } });
+          setOrgSession(auth); state.me = await api("/api/me"); state.view = "hub"; render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("entrarJuez", async () => {
+        try {
+          state.jPhone = $("#jPhone").value; state.jPin = $("#jPin").value; state.jAlias = $("#jAlias").value;
+          const auth = await api("/api/join", { method: "POST", body: { organizerPhone: state.jPhone, pin: state.jPin, alias: state.jAlias } });
+          setJudgeSession(auth); state.me = await api("/api/me"); await loadJudgeGroups();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("crear", async () => {
+        try {
+          const t = await api("/api/tournaments", { method: "POST", body: { name: $("#tName").value, phases: collectPhases() } });
+          await openTournament(t.id);
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("publicar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/publish`, { method: "POST" }); state.notice = "Mesa abierta. Dicta tu número y el PIN."; render(); } catch (e) { state.error = e.message; render(); } });
+      on("cerrarIns", async () => { try { state.bracket = await api(`/api/tournaments/${state.tournament.id}/close-inscription`, { method: "POST" }); state.tournament = state.bracket.tournament; state.view = "home"; render(); } catch (e) { state.error = e.message; render(); } });
+      on("arrancar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/start`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
+      on("mcPhotoCam", () => $("#mcPhotoCapture")?.click());
+      on("mcPhotoFile", () => $("#mcPhoto")?.click());
+      const rememberPhoto = (input) => {
+        if (!input) return;
+        input.onchange = () => {
+          pendingPhotoFile = input.files?.[0] || null;
+          const hint = $("#mcPhotoHint");
+          if (hint) hint.textContent = pendingPhotoFile ? "Foto lista: " + pendingPhotoFile.name : "Cámara o un archivo";
+        };
+      };
+      rememberPhoto($("#mcPhoto"));
+      rememberPhoto($("#mcPhotoCapture"));
+      on("inscribir", async () => {
+        try {
+          const file = pendingPhotoFile || $("#mcPhoto")?.files?.[0] || $("#mcPhotoCapture")?.files?.[0];
+          let photoBase64 = null;
+          if (file) {
+            photoBase64 = await new Promise((resolve, reject) => {
+              const fr = new FileReader();
+              fr.onload = () => resolve(String(fr.result).split(",")[1]);
+              fr.onerror = reject;
+              fr.readAsDataURL(file);
+            });
+          }
+          const r = await api(`/api/tournaments/${state.tournament.id}/participants`, { method: "POST", body: { artisticName: $("#mcName").value, contact: $("#mcPhone").value || null, photoBase64 } });
+          if (r.warning) state.notice = r.warning.warning;
+          pendingPhotoFile = null;
+          state.participants = await api(`/api/tournaments/${state.tournament.id}/participants`);
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("play", async () => { try { state.battle = await api(`/api/battles/${state.battle.battle.id}/clock/start`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
+      on("pause", async () => { try { state.battle = await api(`/api/battles/${state.battle.battle.id}/clock/pause`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
+      on("anular", async () => {
+        const reason = prompt("Motivo de anulación");
+        if (!reason) return;
+        try { await api(`/api/battles/${state.battle.battle.id}/annul`, { method: "POST", body: { reason } }); await loadPhase(state.selectedPhaseId); } catch (e) { state.error = e.message; render(); }
+      });
+      on("confirmarFiltro", async () => {
+        try {
+          const body = (state.battle.selectionType === "SELECCION_DIRECTA" || state.battle.filterAdvanceMode === "DECISION_POR_FILTRO")
+            ? { passIds: state.battle.suggestedPassIds } : {};
+          await api(`/api/battles/${state.battle.battle.id}/confirm`, { method: "POST", body });
+          await loadPhase(state.selectedPhaseId);
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("votarFiltroPuntaje", async () => {
+        try {
+          const scoresByMc = {};
+          document.querySelectorAll(".fs").forEach(el => { scoresByMc[el.getAttribute("data-mc")] = Number(el.value); });
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/scores`, { method: "POST", body: { replicaN: state.battle.battle.currentReplica, scoresByMc } });
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("votarFiltroPass", async () => {
+        try {
+          const passIds = [...document.querySelectorAll(".fp:checked")].map(el => el.value);
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/scores`, { method: "POST", body: { replicaN: state.battle.battle.currentReplica, passIds } });
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      on("votarReplica", async () => {
+        try {
+          state.battle = await api(`/api/battles/${state.battle.battle.id}/scores`, { method: "POST", body: { replicaN: state.battle.battle.currentReplica, vote: "REPLICA" } });
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-entrar]").forEach(el => el.onclick = async () => {
+        try { await openTournament(el.getAttribute("data-entrar")); } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-phase]").forEach(el => el.onclick = async () => {
+        const id = el.getAttribute("data-phase");
+        if (!id) return;
+        try { await loadPhase(id); } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-del]").forEach(el => el.onclick = async (ev) => {
+        ev.stopPropagation();
+        await api(`/api/tournaments/${state.tournament.id}/participants/${el.getAttribute("data-del")}`, { method: "DELETE" });
+        state.participants = await api(`/api/tournaments/${state.tournament.id}/participants`);
+        render();
+      });
+      document.querySelectorAll("[data-openb]").forEach(el => el.onclick = async (ev) => {
+        ev.stopPropagation();
+        try {
+          state.battle = await api(`/api/battles/${el.getAttribute("data-openb")}/open`, { method: "POST" });
+          state.view = "battle"; connectWs(state.battle.battle.tournamentId); render();
+        } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-battle]").forEach(el => el.onclick = async () => {
+        state.battle = await api("/api/battles/" + el.getAttribute("data-battle"));
+        state.view = "battle"; render();
+      });
+      document.querySelectorAll("[data-pass]").forEach(el => el.onclick = async () => {
+        try {
+          await api(`/api/battles/${state.battle.battle.id}/confirm`, { method: "POST", body: { passIds: [el.getAttribute("data-pass")] } });
+          await loadPhase(state.selectedPhaseId);
+        } catch (e) { state.error = e.message; render(); }
+      });
+      document.querySelectorAll("[data-judge-group]").forEach(el => el.onclick = async () => {
+        try {
+          const id = el.getAttribute("data-judge-group");
+          state.battle = await api("/api/battles/" + id);
+          if (state.battle.battle.status === "ABIERTA") {
+            state.view = "judge"; render();
+          } else {
+            state.notice = state.battle.battle.status === "PENDIENTE" ? unitPendingOpen(state.battle.phase?.type) : "";
+            state.view = "judgeGroups"; render();
+          }
+        } catch (e) { state.error = e.message; render(); }
+      });
+    }
+
+    boot();
+  </script>
+</body>
+</html>
