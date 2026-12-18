@@ -520,13 +520,21 @@ private fun EscogeNumero(vm: TorneoViewModel, state: UiState) {
     val ready = draft.flatten().toSet() == people.map { it.id }.toSet() && people.size >= 2
     TextButton(onClick = { vm.go(Dest.Bracket) }) { Text("Volver") }
     Text("Escoge por número", style = MaterialTheme.typography.headlineLarge)
-    Text("Grupos de $size. Elige el número, sin ver el nombre.", color = Muted)
+    Text("Grupos de $size. Elige el número; al sumarlo ves foto y nombre.", color = Muted)
     Spacer(Modifier.height(8.dp))
     if (localError != null) Text(localError!!, color = MaterialTheme.colorScheme.error)
     draft.forEachIndexed { i, g ->
         CardBox {
             Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
-            Text(g.joinToString(" · ") { numOf(it).toString() }, color = Ink)
+            g.forEach { id ->
+                val p = people.firstOrNull { it.id == id } ?: return@forEach
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${numOf(id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
+                    Avatar(p, state.baseUrl)
+                    Spacer(Modifier.width(12.dp))
+                    Text(p.artisticName, style = MaterialTheme.typography.titleLarge)
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
     }

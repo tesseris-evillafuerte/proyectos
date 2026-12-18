@@ -611,12 +611,18 @@
       const size = filterGroupSize();
       const draft = state.filterGroups.concat(state.filterCurrent.length ? [state.filterCurrent] : []);
       const ready = state.participants.length >= 2 && draft.flat().length === state.participants.length;
-      const cards = draft.map((g, i) => `<div class="card"><h2>Grupo ${i + 1}</h2><p>${g.map(id => numOf(id)).join(" · ")}</p></div>`).join("");
+      const cards = draft.map((g, i) => {
+        const rows = g.map(id => {
+          const p = state.participants.find(x => x.id === id);
+          return personRow(p, "", numOf(id));
+        }).join("");
+        return `<div class="card"><h2>Grupo ${i + 1}</h2>${rows}</div>`;
+      }).join("");
       const remain = remainingNums();
       return `
         <button class="ghost" id="toPhase">Volver</button>
         <h1>Escoge por número</h1>
-        <p>Grupos de ${size}. Elige el número, sin ver el nombre.</p>
+        <p>Grupos de ${size}. Elige el número; al sumarlo ves foto y nombre.</p>
         ${cards}
         ${remain.length ? `<p>Quedan: ${remain.join(", ")}</p>` : ""}
         ${ready ? `<button class="gold" id="armarEscoge">Armar grupos</button>` : `
