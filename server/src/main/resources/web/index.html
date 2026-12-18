@@ -70,16 +70,27 @@
     .row-person + .row-person { border-top: 1px solid var(--line); }
     .row-pick {
       cursor: pointer;
-      border-radius: 12px;
-      padding: 4px 10px;
-      margin: 4px -4px;
-      border: 1px solid transparent;
+      display: flex;
+      align-items: center;
+      width: 100%;
+      box-sizing: border-box;
+      border-radius: 16px;
+      padding: 16px 14px;
+      margin: 0 0 10px;
+      min-height: 64px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      user-select: none;
       transition: box-shadow .15s ease, border-color .15s ease, background .15s ease;
     }
+    .row-pick .row-person { width: 100%; padding: 0; pointer-events: none; border: 0; }
+    .row-pick .row-person + .row-person { border: 0; }
     .row-pick.selected {
       border-color: #3dd68c;
-      background: rgba(61, 214, 140, 0.1);
-      box-shadow: 0 0 16px rgba(61, 214, 140, 0.45);
+      background: rgba(61, 214, 140, 0.12);
+      box-shadow: 0 0 16px rgba(61, 214, 140, 0.5);
     }
     .card-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
     .row-person .danger { flex-shrink: 0; margin: 0; }
@@ -673,19 +684,20 @@
           <button class="primary" id="llamarReta">Llamar número</button>`;
       } else {
         const pool = state.participants.filter(p => p.id !== caller.id && !taken.has(p.id));
-        const need = Math.max(0, size - 1);
-        const lastShort = pool.length <= need;
         const boxes = pool.map(p => {
           const on = state.retaChecked.includes(p.id) ? " selected" : "";
           return `<div class="row-pick${on}" data-reta="${p.id}">${personRow(p, "", numOf(p.id))}</div>`;
         }).join("");
-        body = `
-          <div class="card">
-            <h2>N° ${numOf(caller.id)} elige su grupo</h2>
+        return `
+          <div class="sticky-actions">
+            <button class="ghost" id="toPhase">Volver</button>
+            <h1>Reta o muere</h1>
+            <p>N° ${numOf(caller.id)} elige su grupo</p>
             ${personRow(caller, "", numOf(caller.id))}
-            ${boxes}
             <button class="primary" id="cerrarReta">Cerrar grupo</button>
-          </div>`;
+          </div>
+          ${cards}
+          ${boxes}`;
       }
       return `
         <button class="ghost" id="toPhase">Volver</button>

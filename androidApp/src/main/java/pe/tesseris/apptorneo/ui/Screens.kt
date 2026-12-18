@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -107,7 +108,10 @@ fun AppScreen(vm: TorneoViewModel, state: UiState) {
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .then(if (state.dest == Dest.Inscriptions) Modifier else Modifier.verticalScroll(rememberScrollState())),
+                .then(
+                    if (state.dest == Dest.Inscriptions || state.dest == Dest.RetaOMuere) Modifier
+                    else Modifier.verticalScroll(rememberScrollState()),
+                ),
         ) {
             when (state.dest) {
                 Dest.Welcome -> Welcome(vm)
@@ -582,108 +586,121 @@ private fun RetaOMuere(vm: TorneoViewModel, state: UiState) {
     val autoLast = leftoverAfterGroups.size == 1
     val draft = groups + if (autoLast) listOf(leftoverAfterGroups.map { it.id }) else emptyList()
     val ready = draft.flatten().toSet() == people.map { it.id }.toSet() && people.size >= 2 && callerId == null
-    TextButton(onClick = { vm.go(Dest.Bracket) }) { Text("Volver") }
-    Text("Reta o muere", style = MaterialTheme.typography.headlineLarge)
-    Text("Se llama un número. Ese MC marca a los demás hasta completar el grupo de $size.", color = Muted)
-    Spacer(Modifier.height(8.dp))
-    if (localError != null) Text(localError!!, color = MaterialTheme.colorScheme.error)
-    groups.forEachIndexed { i, g ->
-        CardBox {
-            Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
-            g.forEach { id ->
-                val mc = people.firstOrNull { it.id == id }
-                if (mc != null) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${numOf(id)}", modifier = Modifier.width(28.dp))
+    val need = (size - 1).coerceAtLeast(0)
+    val lastShort = pool.size <= need
+    val canConfirm = caller != null && if (lastShort) checked.size == pool.size else checked.size == need
+    @Composable
+    fun GroupCards() {
+        groups.forEachIndexed { i, g ->
+            CardBox {
+                Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
+                g.forEach { id ->
+                    val mc = people.firstOrNull { it.id == id }
+                    if (mc != null) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${numOf(id)}", modifier = Modifier.width(28.dp))
+                            Avatar(mc, state.baseUrl)
+                            Spacer(Modifier.width(12.dp))
+                            Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        TextButton(onClick = { vm.go(Dest.Bracket) }) { Text("Volver") }
+        Text("Reta o muere", style = MaterialTheme.typography.headlineLarge)
+        if (caller == null) {
+            Text("Se llama un número. Ese MC marca a los demás hasta completar el grupo de $size.", color = Muted)
+        } else {
+            Text("N° ${numOf(caller.id)} elige su grupo", color = Muted)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${numOf(caller.id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
+                Avatar(caller, state.baseUrl)
+                Spacer(Modifier.width(12.dp))
+                Text(caller.artisticName, style = MaterialTheme.typography.titleLarge)
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { if (canConfirm) confirmGroup() else localError = "Marca a ${if (lastShort) "todos los que quedan" else "$need"}." },
+                colors = pinkBtn(),
+                modifier = Modifier.fillMaxWidth(),
+                enabled = canConfirm,
+            ) { Text("Cerrar grupo") }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (localError != null) Text(localError!!, color = MaterialTheme.colorScheme.error)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            GroupCards()
+            if (ready) {
+                Button(onClick = { vm.formFiltros("RETA_O_MUERE", draft) }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Armar grupos") }
+            } else if (caller == null) {
+                val remainingNums = people.mapIndexedNotNull { i, p -> if (p.id !in groups.flatten()) (i + 1).toString() else null }
+                Text("Quedan: ${remainingNums.joinToString(", ")}", color = Muted)
+                OutlinedTextField(
+                    number,
+                    { number = it.filter { ch -> ch.isDigit() } },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Número") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Button(
+                    onClick = {
+                        val n = number.trim().toIntOrNull()
+                        if (n == null || n !in 1..people.size) {
+                            localError = "Ese número no está en la lista."
+                            return@Button
+                        }
+                        val p = people[n - 1]
+                        if (p.id in groups.flatten()) {
+                            localError = "Ese número ya está en un grupo."
+                            return@Button
+                        }
+                        val rest = people.filter { it.id !in groups.flatten() && it.id != p.id }
+                        if (rest.isEmpty()) {
+                            groups = groups + listOf(listOf(p.id))
+                            number = ""
+                            localError = null
+                        } else {
+                            callerId = p.id
+                            checked = emptySet()
+                            number = ""
+                            localError = null
+                        }
+                    },
+                    colors = pinkBtn(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Llamar número") }
+            } else {
+                pool.forEach { mc ->
+                    val on = mc.id in checked
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 64.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (on) Glow.copy(alpha = 0.12f) else Card)
+                            .border(1.dp, if (on) Glow else Line, RoundedCornerShape(16.dp))
+                            .clickable {
+                                checked = if (on) checked - mc.id else {
+                                    if (!lastShort && checked.size >= need) checked else checked + mc.id
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${numOf(mc.id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
                         Avatar(mc, state.baseUrl)
                         Spacer(Modifier.width(12.dp))
                         Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
                     }
+                    Spacer(Modifier.height(10.dp))
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-    }
-    if (ready) {
-        Button(onClick = { vm.formFiltros("RETA_O_MUERE", draft) }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Armar grupos") }
-    } else if (caller == null) {
-        val remainingNums = people.mapIndexedNotNull { i, p -> if (p.id !in groups.flatten()) (i + 1).toString() else null }
-        Text("Quedan: ${remainingNums.joinToString(", ")}", color = Muted)
-        OutlinedTextField(
-            number,
-            { number = it.filter { ch -> ch.isDigit() } },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Número") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
-        Button(
-            onClick = {
-                val n = number.trim().toIntOrNull()
-                if (n == null || n !in 1..people.size) {
-                    localError = "Ese número no está en la lista."
-                    return@Button
-                }
-                val p = people[n - 1]
-                if (p.id in groups.flatten()) {
-                    localError = "Ese número ya está en un grupo."
-                    return@Button
-                }
-                val rest = people.filter { it.id !in groups.flatten() && it.id != p.id }
-                if (rest.isEmpty()) {
-                    groups = groups + listOf(listOf(p.id))
-                    number = ""
-                    localError = null
-                } else {
-                    callerId = p.id
-                    checked = emptySet()
-                    number = ""
-                    localError = null
-                }
-            },
-            colors = pinkBtn(),
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Llamar número") }
-    } else {
-        Text("N° ${numOf(caller.id)} elige su grupo", style = MaterialTheme.typography.titleLarge)
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${numOf(caller.id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
-            Avatar(caller, state.baseUrl)
-            Spacer(Modifier.width(12.dp))
-            Text(caller.artisticName, style = MaterialTheme.typography.titleLarge)
-        }
-        Spacer(Modifier.height(8.dp))
-        val need = (size - 1).coerceAtLeast(0)
-        val lastShort = pool.size <= need
-        pool.forEach { mc ->
-            val on = mc.id in checked
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (on) Glow.copy(alpha = 0.12f) else Color.Transparent)
-                    .border(1.dp, if (on) Glow else Color.Transparent, RoundedCornerShape(12.dp))
-                    .clickable {
-                        checked = if (on) checked - mc.id else {
-                            if (!lastShort && checked.size >= need) checked else checked + mc.id
-                        }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("${numOf(mc.id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
-                Avatar(mc, state.baseUrl)
-                Spacer(Modifier.width(12.dp))
-                Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
-            }
-            Spacer(Modifier.height(6.dp))
-        }
-        val canConfirm = if (lastShort) checked.size == pool.size else checked.size == need
-        Button(
-            onClick = { if (canConfirm) confirmGroup() else localError = "Marca a ${if (lastShort) "todos los que quedan" else "$need"}." },
-            colors = pinkBtn(),
-            modifier = Modifier.fillMaxWidth(),
-            enabled = canConfirm,
-        ) { Text("Cerrar grupo") }
     }
 }
 
