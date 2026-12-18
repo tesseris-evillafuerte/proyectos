@@ -14,6 +14,7 @@ val Paper = Color(0xFF111111)
 val Card = Color(0xFF1A1A1A)
 val Line = Color(0xFF2C2C2C)
 val Muted = Color(0xFF9B9B97)
+val Glow = Color(0xFF3DD68C)
 
 @Deprecated("Usar Ink")
 val Pink = Ink

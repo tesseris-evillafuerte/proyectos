@@ -38,7 +38,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -646,33 +645,37 @@ private fun RetaOMuere(vm: TorneoViewModel, state: UiState) {
         ) { Text("Llamar número") }
     } else {
         Text("N° ${numOf(caller.id)} elige su grupo", style = MaterialTheme.typography.titleLarge)
-        Text(caller.artisticName, color = Muted)
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${numOf(caller.id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
+            Avatar(caller, state.baseUrl)
+            Spacer(Modifier.width(12.dp))
+            Text(caller.artisticName, style = MaterialTheme.typography.titleLarge)
+        }
+        Spacer(Modifier.height(8.dp))
         val need = (size - 1).coerceAtLeast(0)
         val lastShort = pool.size <= need
         pool.forEach { mc ->
             val on = mc.id in checked
             Row(
-                Modifier.fillMaxWidth().clickable {
-                    checked = if (on) checked - mc.id else {
-                        if (!lastShort && checked.size >= need) checked else checked + mc.id
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (on) Glow.copy(alpha = 0.12f) else Color.Transparent)
+                    .border(1.dp, if (on) Glow else Color.Transparent, RoundedCornerShape(12.dp))
+                    .clickable {
+                        checked = if (on) checked - mc.id else {
+                            if (!lastShort && checked.size >= need) checked else checked + mc.id
+                        }
                     }
-                }.padding(vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Checkbox(
-                    checked = on,
-                    onCheckedChange = { want ->
-                        checked = if (want) {
-                            if (!lastShort && checked.size >= need) checked else checked + mc.id
-                        } else {
-                            checked - mc.id
-                        }
-                    },
-                )
+                Text("${numOf(mc.id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
                 Avatar(mc, state.baseUrl)
                 Spacer(Modifier.width(12.dp))
                 Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
             }
+            Spacer(Modifier.height(6.dp))
         }
         val canConfirm = if (lastShort) checked.size == pool.size else checked.size == need
         Button(
