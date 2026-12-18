@@ -175,6 +175,13 @@ class TorneoViewModel(
         listen(id)
     }
 
+    fun closeFilters() = run {
+        val id = _state.value.tournament!!.id
+        val br = api.closeFilters(id)
+        _state.update { it.copy(bracket = br, tournament = br.tournament, dest = Dest.Bracket) }
+        listen(id)
+    }
+
     fun openEscogeNumero() = run {
         val id = _state.value.tournament!!.id
         val ps = api.participants(id)
@@ -196,7 +203,9 @@ class TorneoViewModel(
 
     fun publish() = run {
         val id = _state.value.tournament!!.id
-        _state.update { it.copy(tournament = api.publish(id), notice = "Mesa abierta. Dicta tu número y el PIN.") }
+        val t = api.publish(id)
+        val br = runCatching { api.bracket(id) }.getOrNull()
+        _state.update { it.copy(tournament = t, bracket = br, notice = "Mesa abierta. Dicta tu número y el PIN.") }
     }
 
     fun regenPin() = run {

@@ -94,6 +94,7 @@ data class Tournament(
     val filterAdvanceMode: FilterAdvanceMode = FilterAdvanceMode.PUNTAJE,
     val filterPassCount: Int = 1,
     val phasesConfig: List<PhaseConfig> = emptyList(),
+    val filtersLocked: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long,
 )
@@ -353,6 +354,7 @@ data class TournamentPublic(
     val filterAdvanceMode: FilterAdvanceMode = FilterAdvanceMode.PUNTAJE,
     val filterPassCount: Int = 1,
     val phasesConfig: List<PhaseConfig> = emptyList(),
+    val filtersLocked: Boolean = false,
     val pinDemo: String? = null,
     val participantCount: Int = 0,
     val judgeConnected: Int = 0,
@@ -407,6 +409,7 @@ fun Tournament.toPublic(participantCount: Int, judgeConnected: Int, includePin: 
         filterAdvanceMode = filterAdvanceMode,
         filterPassCount = filterPassCount,
         phasesConfig = phasesConfig,
+        filtersLocked = filtersLocked,
         pinDemo = if (includePin) pinPlainDemo else null,
         participantCount = participantCount,
         judgeConnected = judgeConnected,

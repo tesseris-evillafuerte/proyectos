@@ -75,6 +75,7 @@ import pe.tesseris.apptorneo.data.isFiltros
 import pe.tesseris.apptorneo.data.phaseEs
 import pe.tesseris.apptorneo.data.selectionEs
 import pe.tesseris.apptorneo.data.sizeLine
+import pe.tesseris.apptorneo.data.startsWithFiltros
 import pe.tesseris.apptorneo.data.statusEs
 import pe.tesseris.apptorneo.data.unitNotOpen
 import pe.tesseris.apptorneo.data.unitPlural
@@ -299,7 +300,7 @@ private fun TournamentHome(vm: TorneoViewModel, state: UiState) {
     Text("Celular jueces: ${t.organizerPhone}", color = Muted)
     Spacer(Modifier.height(8.dp))
     if (t.status == "BORRADOR") Button(onClick = vm::publish, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Publicar") }
-    if (t.status == "INSCRIPCION") Button(onClick = vm::closeInscription, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Cerrar inscripción") }
+    if (t.status == "INSCRIPCION" && !t.startsWithFiltros()) Button(onClick = vm::closeInscription, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Cerrar inscripción") }
     if (t.status == "INSCRIPCION_CERRADA") Button(onClick = vm::startTournament, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Arrancar torneo") }
     Spacer(Modifier.height(16.dp))
     Choice("Inscripciones") { vm.openInscriptions() }
@@ -416,29 +417,22 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
     if (ph != null) Text(sizeLine(ph.type, ph.groupSize, ph.advanceCount, ph.selectionType), color = Muted)
     Spacer(Modifier.height(12.dp))
     val groups = br.battles.filter { ph == null || it.phase.id == ph.id }
-    val groupKey = groups.joinToString { it.battle.id }
-    var rearming by remember(groupKey) { mutableStateOf(false) }
-    val canRearm = phaseType == "FILTROS" && groups.isNotEmpty() && groups.none {
-        it.battle.status == "ABIERTA" || (it.battle.status == "CERRADA" && it.battle.decisionType != "WALKOVER")
-    }
-    val showArm = phaseType == "FILTROS" && (groups.isEmpty() || rearming)
-    if (showArm) {
-        Text("Arma los grupos.", color = Muted)
+    val filtersLocked = br.tournament.filtersLocked
+    if (phaseType == "FILTROS" && !filtersLocked) {
+        Text("Arma los grupos. Puedes cambiarlos e inscribir más MCs hasta cerrar filtros.", color = Muted)
         Spacer(Modifier.height(8.dp))
         Button(onClick = { vm.formFiltros("CHOCOLATEAR") }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Chocolatear") }
         Button(onClick = { vm.openEscogeNumero() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Escoge por número") }
         Button(onClick = { vm.openRetaOMuere() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Reta o muere") }
-        if (rearming) {
-            TextButton(onClick = { rearming = false }) { Text("Cancelar") }
+        if (groups.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { vm.closeFilters() }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Cerrar filtros") }
         }
+        Spacer(Modifier.height(12.dp))
     } else if (groups.isEmpty()) {
         Text("Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.", color = Muted)
     }
-    if (canRearm && !rearming) {
-        OutlinedButton(onClick = { rearming = true }, modifier = Modifier.fillMaxWidth()) { Text("Volver a armar") }
-        Spacer(Modifier.height(8.dp))
-    }
-    if (!showArm) groups.forEachIndexed { i, b ->
+    groups.forEachIndexed { i, b ->
             val members = if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)
             CardBox {
                 Text(unitTitle(phaseType, i + 1), style = MaterialTheme.typography.titleLarge)
@@ -450,7 +444,8 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
                         Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
                     }
                 }
-                val ready = b.battle.status == "PENDIENTE" && members.size >= 2 && br.tournament.status == "EN_CURSO"
+                val ready = b.battle.status == "PENDIENTE" && members.size >= 2 && br.tournament.status == "EN_CURSO" &&
+                    (phaseType != "FILTROS" || filtersLocked)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     if (ready) {
                         Button(onClick = { vm.openBattle(b.battle.id) }, colors = pinkBtn()) { Text("Abrir") }

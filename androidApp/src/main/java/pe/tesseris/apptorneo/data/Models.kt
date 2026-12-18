@@ -62,6 +62,7 @@ data class TournamentPublic(
     val filterAdvanceMode: String = "PUNTAJE",
     val filterPassCount: Int = 1,
     val phasesConfig: List<PhaseConfig> = emptyList(),
+    val filtersLocked: Boolean = false,
     val pinDemo: String? = null,
     val participantCount: Int = 0,
     val judgeConnected: Int = 0,
@@ -287,6 +288,9 @@ fun phaseEs(type: String) = when (type) {
 }
 
 fun isFiltros(type: String) = type.equals("FILTROS", ignoreCase = true)
+
+fun TournamentPublic.startsWithFiltros(): Boolean =
+    (phasesConfig.firstOrNull { it.enabled }?.type ?: initialPhase) == "FILTROS"
 
 fun unitSingular(type: String) = if (isFiltros(type)) "grupo" else "llave"
 

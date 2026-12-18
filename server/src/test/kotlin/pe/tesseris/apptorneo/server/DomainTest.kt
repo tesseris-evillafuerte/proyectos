@@ -258,9 +258,9 @@ class FlowTest {
         listOf("A1", "A2", "B1", "B2").forEach { svc.addParticipant(s, t.id, ParticipantIn(it)) }
         val pin = svc.getTournament(s, t.id).pinDemo!!
         val j1 = svc.joinJudge(JoinIn(t.organizerPhone, pin, "J1"))
-        svc.closeInscription(s, t.id, seed = 1)
         assertTrue(svc.bracket(s, t.id).battles.none { it.isFilterGroup })
         svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 1)
+        svc.closeFilters(s, t.id)
         svc.startTournament(s, t.id)
         val groups = svc.bracket(s, t.id).battles.filter { it.isFilterGroup && it.battle.status.name == "PENDIENTE" }
         assertEquals(2, groups.size)
@@ -299,9 +299,9 @@ class FlowTest {
         listOf("Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis").forEach { svc.addParticipant(s, t.id, ParticipantIn(it)) }
         val pin = svc.getTournament(s, t.id).pinDemo!!
         val j1 = svc.joinJudge(JoinIn(t.organizerPhone, pin, "J1"))
-        svc.closeInscription(s, t.id, seed = 2)
         assertTrue(svc.bracket(s, t.id).battles.none { it.isFilterGroup })
         svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 2)
+        svc.closeFilters(s, t.id)
         svc.startTournament(s, t.id)
         val groups = svc.bracket(s, t.id).battles.filter { it.isFilterGroup && it.battle.status.name == "PENDIENTE" }
         assertEquals(2, groups.size)
@@ -337,7 +337,6 @@ class FlowTest {
         listOf("Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete").forEach {
             svc.addParticipant(s, t.id, ParticipantIn(it))
         }
-        svc.closeInscription(s, t.id, seed = 4)
         val br = svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 4)
         val groups = br.battles.filter { it.isFilterGroup }
         assertEquals(3, groups.size)
@@ -366,7 +365,6 @@ class FlowTest {
         )
         svc.publish(s, t.id)
         val ids = listOf("MC A", "MC B", "MC C", "MC D").map { svc.addParticipant(s, t.id, ParticipantIn(it)).first.id }
-        svc.closeInscription(s, t.id)
         val br = svc.formFilterGroups(
             s,
             t.id,
@@ -394,7 +392,6 @@ class FlowTest {
         )
         svc.publish(s, t.id)
         val ids = listOf("MC A", "MC B", "MC C", "MC D").map { svc.addParticipant(s, t.id, ParticipantIn(it)).first.id }
-        svc.closeInscription(s, t.id)
         val ex = assertFailsWith<ApiException> {
             svc.formFilterGroups(
                 s,
@@ -403,6 +400,63 @@ class FlowTest {
             )
         }
         assertEquals("bad_set", ex.code)
+    }
+
+    @Test
+    fun cerrarFiltrosTrabaElArmado() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn(
+                "Cerrar filtros", "Lima", "2026-12-20",
+                ScoringMode.NUMERICO, 1, 1, PhaseType.FILTROS, 8,
+                filterGroupSize = 2,
+                filterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+                filterPassCount = 1,
+            ),
+        )
+        svc.publish(s, t.id)
+        listOf("MC A", "MC B", "MC C", "MC D").forEach { svc.addParticipant(s, t.id, ParticipantIn(it)) }
+        svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 3)
+        svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 8)
+        val locked = svc.closeFilters(s, t.id)
+        assertTrue(locked.tournament.filtersLocked)
+        val ex = assertFailsWith<ApiException> {
+            svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 1)
+        }
+        assertEquals("filters_locked", ex.code)
+    }
+
+    @Test
+    fun sePuedeInscribirHastaCerrarFiltros() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn(
+                "Inscribe tarde", "Lima", "2026-12-20",
+                ScoringMode.NUMERICO, 1, 1, PhaseType.FILTROS, 8,
+                filterGroupSize = 2,
+                filterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+                filterPassCount = 1,
+            ),
+        )
+        svc.publish(s, t.id)
+        listOf("MC A", "MC B", "MC C", "MC D").forEach { svc.addParticipant(s, t.id, ParticipantIn(it)) }
+        svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 1)
+        svc.addParticipant(s, t.id, ParticipantIn("MC Extra"))
+        val br = svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 2)
+        assertEquals(5, br.participants.size)
+        svc.closeFilters(s, t.id)
+        val ex = assertFailsWith<ApiException> {
+            svc.addParticipant(s, t.id, ParticipantIn("MC Tarde"))
+        }
+        assertEquals("not_inscription", ex.code)
+        val closed = assertFailsWith<ApiException> { svc.closeInscription(s, t.id) }
+        assertEquals("not_inscription", closed.code)
     }
 }
 

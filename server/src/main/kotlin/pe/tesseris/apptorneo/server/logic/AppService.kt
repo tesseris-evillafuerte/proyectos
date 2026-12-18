@@ -19,6 +19,7 @@ import pe.tesseris.apptorneo.server.models.Participant
 import pe.tesseris.apptorneo.server.models.ParticipantIn
 import pe.tesseris.apptorneo.server.models.ParticipantStatus
 import pe.tesseris.apptorneo.server.models.PatchTournamentIn
+import pe.tesseris.apptorneo.server.models.Phase
 import pe.tesseris.apptorneo.server.models.PinOut
 import pe.tesseris.apptorneo.server.models.RequestOtpOut
 import pe.tesseris.apptorneo.server.models.Role
@@ -248,6 +249,7 @@ class AppService(
             }
             val updated = t.copy(status = TournamentStatus.INSCRIPCION, updatedAt = System.currentTimeMillis())
             replaceTournament(updated)
+            ensureFiltrosPhases(updated)
             hub.broadcast(id, "tournament", null)
             updated.toPublic(countParticipants(id), countJudges(id), true)
         }
@@ -336,6 +338,9 @@ class AppService(
             if (t.status != TournamentStatus.INSCRIPCION) {
                 throw ApiException(409, "La inscripción no está abierta.", "not_inscription")
             }
+            if (isFiltrosFirst(t)) {
+                throw ApiException(400, "En filtros no se cierra la inscripción: usa Cerrar filtros.", "use_close_filters")
+            }
             val players = participants.filter { it.tournamentId == tournamentId }
             val rng = if (seed != null) Random(seed) else Random.Default
             val configs = PhaseConfigs.resolve(t)
@@ -367,17 +372,17 @@ class AppService(
         requireOrganizerOwner(session, tournamentId)
         store.write {
             val t = tournaments.first { it.id == tournamentId }
-            if (t.status != TournamentStatus.INSCRIPCION_CERRADA && t.status != TournamentStatus.EN_CURSO) {
-                throw ApiException(409, "Cierra la inscripción antes de armar los grupos.", "bad_status")
+            if (t.status != TournamentStatus.INSCRIPCION && t.status != TournamentStatus.INSCRIPCION_CERRADA && t.status != TournamentStatus.EN_CURSO) {
+                throw ApiException(409, "Publica el torneo antes de armar los grupos.", "bad_status")
             }
+            ensureFiltrosPhases(t)
             val phase = phases.filter { it.tournamentId == tournamentId }.minByOrNull { it.order }
                 ?: throw ApiException(409, "Todavía no hay fase de filtros.", "no_phase")
             if (phase.type != PhaseType.FILTROS) {
                 throw ApiException(400, "Esto solo arma grupos de filtros.", "not_filtros")
             }
-            val existing = battles.filter { it.phaseId == phase.id }
-            if (filterGroupsLocked(existing)) {
-                throw ApiException(409, "Ya hay grupos de filtros en juego.", "groups_live")
+            if (t.filtersLocked) {
+                throw ApiException(409, "Los filtros ya están cerrados.", "filters_locked")
             }
             val players = participants.filter { it.tournamentId == tournamentId }.sortedBy { it.createdAt }
             if (players.size < 2) throw ApiException(400, "Se necesitan al menos 2 MCs.", "need_players")
@@ -394,6 +399,9 @@ class AppService(
                 }
                 else -> throw ApiException(400, "Elige Chocolatear, Escoge por número o Reta o muere.", "bad_mode")
             }
+            val oldIds = battles.filter { it.phaseId == phase.id }.map { it.id }.toSet()
+            scores.removeAll { it.battleId in oldIds }
+            clocks.removeAll { it.battleId in oldIds }
             battles.removeAll { it.phaseId == phase.id }
             battles += BracketEngine.groupsOfChunks(tournamentId, phase, chunks, System.currentTimeMillis())
             hub.broadcast(tournamentId, "bracket", null)
@@ -401,11 +409,48 @@ class AppService(
         return bracket(session, tournamentId)
     }
 
-    private fun filterGroupsLocked(existing: List<Battle>): Boolean =
-        existing.any {
-            it.status == BattleStatus.ABIERTA ||
-                (it.status == BattleStatus.CERRADA && it.decisionType != DecisionType.WALKOVER)
+    fun closeFilters(session: Session, tournamentId: String): BracketView {
+        requireOrganizerOwner(session, tournamentId)
+        store.write {
+            val t = tournaments.first { it.id == tournamentId }
+            if (t.filtersLocked) {
+                throw ApiException(409, "Los filtros ya están cerrados.", "filters_locked")
+            }
+            val phase = phases.filter { it.tournamentId == tournamentId }.minByOrNull { it.order }
+                ?: throw ApiException(409, "Todavía no hay fase de filtros.", "no_phase")
+            if (phase.type != PhaseType.FILTROS) {
+                throw ApiException(400, "Esto solo cierra la fase de filtros.", "not_filtros")
+            }
+            val groups = battles.filter { it.phaseId == phase.id }
+            if (groups.isEmpty()) throw ApiException(400, "Arma los grupos antes de cerrar filtros.", "no_groups")
+            val nextStatus = if (t.status == TournamentStatus.INSCRIPCION) TournamentStatus.INSCRIPCION_CERRADA else t.status
+            replaceTournament(t.copy(filtersLocked = true, status = nextStatus, updatedAt = System.currentTimeMillis()))
+            hub.broadcast(tournamentId, "bracket", null)
         }
+        return bracket(session, tournamentId)
+    }
+
+    private fun isFiltrosFirst(t: Tournament): Boolean =
+        PhaseConfigs.resolve(t).firstOrNull { it.enabled }?.type == PhaseType.FILTROS
+
+    private fun MutableAppState.ensureFiltrosPhases(t: Tournament) {
+        if (phases.any { it.tournamentId == t.id }) return
+        if (!isFiltrosFirst(t)) return
+        val configs = PhaseConfigs.resolve(t).filter { it.enabled }
+        phases += configs.mapIndexed { idx, cfg ->
+            Phase(
+                id = Ids.new("ph"),
+                tournamentId = t.id,
+                type = cfg.type,
+                order = idx,
+                bracketSize = cfg.groupSize,
+                groupSize = cfg.groupSize,
+                advanceCount = cfg.advanceCount,
+                replicaCount = cfg.replicaCount,
+                selectionType = cfg.selectionType,
+            )
+        }
+    }
 
     private fun validateManualGroups(playerIds: List<String>, groups: List<List<String>>, size: Int) {
         if (groups.isEmpty()) throw ApiException(400, "Arma al menos un grupo.", "no_groups")
@@ -428,7 +473,11 @@ class AppService(
         return store.write {
             val t = tournaments.first { it.id == tournamentId }
             if (t.status != TournamentStatus.INSCRIPCION_CERRADA && t.status != TournamentStatus.EN_CURSO) {
-                throw ApiException(409, "Cierra la inscripción antes de arrancar.", "bad_status")
+                val msg = if (isFiltrosFirst(t)) "Cierra los filtros antes de arrancar." else "Cierra la inscripción antes de arrancar."
+                throw ApiException(409, msg, "bad_status")
+            }
+            if (isFiltrosFirst(t) && !t.filtersLocked) {
+                throw ApiException(409, "Cierra los filtros antes de arrancar.", "filters_open")
             }
             val updated = t.copy(status = TournamentStatus.EN_CURSO, updatedAt = System.currentTimeMillis())
             replaceTournament(updated)
@@ -450,6 +499,7 @@ class AppService(
 
     fun bracket(session: Session, tournamentId: String): BracketView {
         val t = visibleTournament(session, tournamentId)
+        store.write { ensureFiltrosPhases(tournaments.first { it.id == tournamentId }) }
         return store.read {
             val ph = phases.filter { it.tournamentId == tournamentId }.sortedBy { it.order }
             val ps = participants.filter { it.tournamentId == tournamentId }
@@ -482,6 +532,10 @@ class AppService(
             val t = tournaments.first { it.id == b.tournamentId }
             if (t.status != TournamentStatus.EN_CURSO) {
                 throw ApiException(409, "El torneo todavía no está en curso.", "not_live")
+            }
+            val phase = phases.first { it.id == b.phaseId }
+            if (phase.type == PhaseType.FILTROS && !t.filtersLocked) {
+                throw ApiException(409, "Cierra los filtros antes de abrir un grupo.", "filters_open")
             }
             if (b.status != BattleStatus.PENDIENTE) {
                 throw ApiException(409, "Esta batalla no está pendiente.", "bad_battle")

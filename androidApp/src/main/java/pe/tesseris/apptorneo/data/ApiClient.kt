@@ -52,6 +52,7 @@ class ApiClient(private val session: SessionStore) {
     suspend fun closeInscription(id: String): BracketView = post("/api/tournaments/$id/close-inscription", json.encodeToString(EmptyBody()))
     suspend fun formFilterGroups(id: String, mode: String, groups: List<List<String>> = emptyList()): BracketView =
         post("/api/tournaments/$id/filter-groups", json.encodeToString(FormFilterGroupsIn(mode, groups)))
+    suspend fun closeFilters(id: String): BracketView = post("/api/tournaments/$id/close-filters", json.encodeToString(EmptyBody()))
     suspend fun start(id: String): TournamentPublic = post("/api/tournaments/$id/start", json.encodeToString(EmptyBody()))
     suspend fun close(id: String): TournamentPublic = post("/api/tournaments/$id/close", json.encodeToString(EmptyBody()))
     suspend fun participants(id: String): List<Participant> = get("/api/tournaments/$id/participants")

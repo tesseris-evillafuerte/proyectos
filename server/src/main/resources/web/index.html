@@ -116,7 +116,6 @@
       filterNumber: "",
       retaCallerId: null,
       retaChecked: [],
-      rearmFiltros: false,
     };
 
     function esc(s) {
@@ -138,6 +137,10 @@
       return (s === "SELECCION_DIRECTA" || s === "DECISION_POR_FILTRO") ? "Selección directa" : "Puntaje";
     }
     function isFiltros(type) { return type === "FILTROS"; }
+    function filtrosFirst(t) {
+      const first = (t?.phasesConfig || []).find(p => p.enabled) || {};
+      return (first.type || t?.initialPhase) === "FILTROS";
+    }
     function unitSingular(type) { return isFiltros(type) ? "grupo" : "llave"; }
     function unitPlural(type) { return isFiltros(type) ? "grupos" : "llaves"; }
     function unitTitle(type, i) { return isFiltros(type) ? `Grupo ${i}` : `Llave ${i}`; }
@@ -179,20 +182,12 @@
       state.retaCallerId = null;
       state.retaChecked = [];
     }
-    function canRearmFiltros(groups, phaseType) {
-      if (phaseType !== "FILTROS" || !groups.length) return false;
-      return !groups.some(b => {
-        const st = b.battle?.status;
-        return st === "ABIERTA" || (st === "CERRADA" && b.battle?.decisionType !== "WALKOVER");
-      });
-    }
     function filterArmButtons() {
       return `
-        <p>Arma los grupos.</p>
+        <p>Arma los grupos. Puedes cambiarlos e inscribir más MCs hasta cerrar filtros.</p>
         <button class="choice" id="chocolatear" type="button">Chocolatear</button>
         <button class="choice" id="irEscoge" type="button">Escoge por número</button>
-        <button class="choice" id="irReta" type="button">Reta o muere</button>
-        ${state.rearmFiltros ? `<button class="ghost" id="cancelarArmar">Cancelar</button>` : ""}`;
+        <button class="choice" id="irReta" type="button">Reta o muere</button>`;
     }
     function numOf(id) {
       return state.participants.findIndex(p => p.id === id) + 1;
@@ -208,7 +203,6 @@
       state.bracket = await api(`/api/tournaments/${state.tournament.id}/filter-groups`, { method: "POST", body: { mode, groups: groups || [] } });
       state.tournament = state.bracket.tournament;
       resetFilterDraft();
-      state.rearmFiltros = false;
       state.view = "phase";
       render();
     }
@@ -501,7 +495,7 @@
           <span class="pill">PIN ${esc(t.pinDemo)}</span>
           <p>Celular jueces: ${esc(t.organizerPhone)}</p>
           ${t.status === "BORRADOR" ? `<button class="primary" id="publicar">Publicar</button>` : ""}
-          ${t.status === "INSCRIPCION" ? `<button class="gold" id="cerrarIns">Cerrar inscripción</button>` : ""}
+          ${t.status === "INSCRIPCION" && !filtrosFirst(t) ? `<button class="gold" id="cerrarIns">Cerrar inscripción</button>` : ""}
           ${t.status === "INSCRIPCION_CERRADA" ? `<button class="primary" id="arrancar">Arrancar torneo</button>` : ""}
         </div>
         <button class="choice" id="irInscripciones">Inscripciones</button>
@@ -542,24 +536,26 @@
       const ph = (state.bracket?.phases || []).find(p => p.id === state.selectedPhaseId) || (state.bracket?.phases || [])[0];
       const groups = (state.bracket?.battles || []).filter(b => !ph || b.phase.id === ph.id);
       const phaseType = ph?.type || "";
+      const filtersLocked = !!state.bracket?.tournament?.filtersLocked;
       const items = groups.map((b, i) => {
         const members = (b.mcs && b.mcs.length ? b.mcs : [b.mcA, b.mcB].filter(Boolean));
-        const can = b.battle.status === "PENDIENTE" && members.length >= 2 && state.bracket.tournament.status === "EN_CURSO";
+        const can = b.battle.status === "PENDIENTE" && members.length >= 2 && state.bracket.tournament.status === "EN_CURSO" &&
+          (phaseType !== "FILTROS" || filtersLocked);
         const rows = members.length ? members.map(m => personRow(m)).join("") : `<p>BYE</p>`;
         const action = can
           ? `<button class="primary" data-openb="${b.battle.id}">Abrir</button>`
           : `<button class="ghost" data-battle="${b.battle.id}">Ver</button>`;
         return `<div class="card"><h2>${esc(unitTitle(phaseType, i + 1))}</h2>${rows}<div class="card-foot">${action}</div></div>`;
       }).join("");
-      const canRearm = canRearmFiltros(groups, phaseType);
-      const showArm = phaseType === "FILTROS" && (!items || state.rearmFiltros);
       let body = "";
-      if (canRearm && !state.rearmFiltros) {
-        body += `<button class="ghost" id="volverArmar">Volver a armar</button>`;
+      if (phaseType === "FILTROS" && !filtersLocked) {
+        body += filterArmButtons();
+        if (groups.length) body += `<button class="gold" id="cerrarFiltros">Cerrar filtros</button>`;
       }
-      if (showArm) body += filterArmButtons();
-      else if (items) body += items;
-      else body += `<p>Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.</p>`;
+      if (items) body += items;
+      else if (phaseType !== "FILTROS" || filtersLocked) {
+        body += `<p>Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.</p>`;
+      }
       return `
         <button class="ghost" id="toHome">Volver</button>
         <h1>${esc(phaseLabel(phaseType))}</h1>
@@ -717,11 +713,10 @@
       on("irInscripciones", () => { state.view = "inscriptions"; render(); });
       on("irAgregar", () => { pendingPhotoFile = null; state.view = "addMc"; render(); });
       on("toInscripciones", () => { state.view = "inscriptions"; render(); });
-      on("toHome", () => { state.rearmFiltros = false; state.view = "home"; render(); });
+      on("toHome", () => { state.view = "home"; render(); });
       on("toPhase", () => { state.view = "phase"; render(); });
-      on("volverArmar", () => { state.rearmFiltros = true; render(); });
-      on("cancelarArmar", () => { state.rearmFiltros = false; render(); });
       on("chocolatear", async () => { try { await postFilterGroups("CHOCOLATEAR", []); } catch (e) { state.error = e.message; render(); } });
+      on("cerrarFiltros", async () => { try { state.bracket = await api(`/api/tournaments/${state.tournament.id}/close-filters`, { method: "POST" }); state.tournament = state.bracket.tournament; state.view = "phase"; render(); } catch (e) { state.error = e.message; render(); } });
       on("irEscoge", () => { resetFilterDraft(); state.view = "escoge"; render(); });
       on("irReta", () => { resetFilterDraft(); state.view = "reta"; render(); });
       on("sumarEscoge", () => {
@@ -828,7 +823,7 @@
           await openTournament(t.id);
         } catch (e) { state.error = e.message; render(); }
       });
-      on("publicar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/publish`, { method: "POST" }); state.notice = "Mesa abierta. Dicta tu número y el PIN."; render(); } catch (e) { state.error = e.message; render(); } });
+      on("publicar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/publish`, { method: "POST" }); try { state.bracket = await api(`/api/tournaments/${state.tournament.id}/bracket`); } catch { /* aún sin llave */ } state.notice = "Mesa abierta. Dicta tu número y el PIN."; render(); } catch (e) { state.error = e.message; render(); } });
       on("cerrarIns", async () => { try { state.bracket = await api(`/api/tournaments/${state.tournament.id}/close-inscription`, { method: "POST" }); state.tournament = state.bracket.tournament; state.view = "home"; render(); } catch (e) { state.error = e.message; render(); } });
       on("arrancar", async () => { try { state.tournament = await api(`/api/tournaments/${state.tournament.id}/start`, { method: "POST" }); render(); } catch (e) { state.error = e.message; render(); } });
       on("mcPhotoCam", () => $("#mcPhotoCapture")?.click());
