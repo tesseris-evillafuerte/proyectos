@@ -1,6 +1,7 @@
 package pe.tesseris.apptorneo.server.api
 
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
@@ -41,6 +42,7 @@ fun Application.api(service: AppService) {
         get("/") {
             val html = javaClass.classLoader.getResource("web/index.html")?.readText()
                 ?: error("Falta web/index.html")
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
             call.respondText(html, ContentType.Text.Html)
         }
         head("/") { call.respond(HttpStatusCode.OK) }
