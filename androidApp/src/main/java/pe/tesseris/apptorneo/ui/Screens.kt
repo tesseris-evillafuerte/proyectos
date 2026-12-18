@@ -566,78 +566,69 @@ private fun RetaOMuere(vm: TorneoViewModel, state: UiState) {
         ?: state.tournament?.filterGroupSize?.coerceAtLeast(2) ?: 4
     var groups by remember { mutableStateOf(listOf<List<String>>()) }
     var callerId by remember { mutableStateOf<String?>(null) }
-    var checked by remember { mutableStateOf(setOf<String>()) }
+    var picked by remember { mutableStateOf(listOf<String>()) }
     var number by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
-    val taken = (groups.flatten() + listOfNotNull(callerId)).toSet()
     fun numOf(id: String) = people.indexOfFirst { it.id == id } + 1
-    val caller = people.firstOrNull { it.id == callerId }
-    val pool = people.filter { it.id !in taken }
-    fun confirmGroup() {
-        val cid = callerId ?: return
-        val g = listOf(cid) + checked.toList()
-        groups = groups + listOf(g)
-        callerId = null
-        checked = emptySet()
-        number = ""
-        localError = null
-    }
-    val leftoverAfterGroups = people.filter { it.id !in groups.flatten() }
-    val autoLast = leftoverAfterGroups.size == 1
-    val draft = groups + if (autoLast) listOf(leftoverAfterGroups.map { it.id }) else emptyList()
-    val ready = draft.flatten().toSet() == people.map { it.id }.toSet() && people.size >= 2 && callerId == null
-    val need = (size - 1).coerceAtLeast(0)
-    val lastShort = pool.size <= need
-    val canConfirm = caller != null && if (lastShort) checked.size == pool.size else checked.size == need
+    val forming = listOfNotNull(callerId) + picked
+    val taken = (groups.flatten() + forming).toSet()
+    val leftover = people.filter { it.id !in taken }
     @Composable
-    fun GroupCards() {
-        groups.forEachIndexed { i, g ->
-            CardBox {
-                Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
-                g.forEach { id ->
-                    val mc = people.firstOrNull { it.id == id }
-                    if (mc != null) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${numOf(id)}", modifier = Modifier.width(28.dp))
-                            Avatar(mc, state.baseUrl)
-                            Spacer(Modifier.width(12.dp))
-                            Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
+    fun McRow(id: String) {
+        val mc = people.firstOrNull { it.id == id } ?: return
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${numOf(id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
+            Avatar(mc, state.baseUrl)
+            Spacer(Modifier.width(12.dp))
+            Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
         }
     }
+    val autoLast = leftover.size == 1 && forming.isEmpty()
+    val draft = groups + if (autoLast) listOf(leftover.map { it.id }) else emptyList()
+    val ready = draft.flatten().toSet() == people.map { it.id }.toSet() && people.size >= 2 && forming.isEmpty()
+    val lastShort = forming.isNotEmpty() && leftover.size + forming.size <= size
     Column(Modifier.fillMaxSize()) {
         TextButton(onClick = { vm.go(Dest.Bracket) }) { Text("Volver") }
         Text("Reta o muere", style = MaterialTheme.typography.headlineLarge)
-        if (caller == null) {
-            Text("Se llama un número. Ese MC marca a los demás hasta completar el grupo de $size.", color = Muted)
+        if (forming.isEmpty()) {
+            Text("Se llama un número. Ese MC abre el grupo; cada toque suma a alguien con foto y nombre.", color = Muted)
         } else {
-            Text("N° ${numOf(caller.id)} elige su grupo", color = Muted)
+            Text("N° ${numOf(forming.first())} abre el grupo. Toca y entra en vivo.", color = Muted)
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${numOf(caller.id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
-                Avatar(caller, state.baseUrl)
-                Spacer(Modifier.width(12.dp))
-                Text(caller.artisticName, style = MaterialTheme.typography.titleLarge)
+            CardBox {
+                Text("Grupo ${groups.size + 1}", style = MaterialTheme.typography.titleLarge)
+                forming.forEach { McRow(it) }
             }
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { if (canConfirm) confirmGroup() else localError = "Marca a ${if (lastShort) "todos los que quedan" else "$need"}." },
-                colors = pinkBtn(),
-                modifier = Modifier.fillMaxWidth(),
-                enabled = canConfirm,
-            ) { Text("Cerrar grupo") }
+            if (lastShort || leftover.isEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        picked = picked + leftover.map { it.id }
+                        callerId?.let { cid ->
+                            groups = groups + listOf(listOf(cid) + picked)
+                        }
+                        callerId = null
+                        picked = emptyList()
+                        localError = null
+                    },
+                    colors = pinkBtn(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Cerrar grupo") }
+            }
         }
         Spacer(Modifier.height(8.dp))
         if (localError != null) Text(localError!!, color = MaterialTheme.colorScheme.error)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            GroupCards()
+            groups.forEachIndexed { i, g ->
+                CardBox {
+                    Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
+                    g.forEach { McRow(it) }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             if (ready) {
                 Button(onClick = { vm.formFiltros("RETA_O_MUERE", draft) }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Armar grupos") }
-            } else if (caller == null) {
+            } else if (forming.isEmpty()) {
                 val remainingNums = people.mapIndexedNotNull { i, p -> if (p.id !in groups.flatten()) (i + 1).toString() else null }
                 Text("Quedan: ${remainingNums.joinToString(", ")}", color = Muted)
                 OutlinedTextField(
@@ -659,35 +650,38 @@ private fun RetaOMuere(vm: TorneoViewModel, state: UiState) {
                             localError = "Ese número ya está en un grupo."
                             return@Button
                         }
+                        callerId = p.id
+                        picked = emptyList()
+                        number = ""
+                        localError = null
                         val rest = people.filter { it.id !in groups.flatten() && it.id != p.id }
                         if (rest.isEmpty()) {
                             groups = groups + listOf(listOf(p.id))
-                            number = ""
-                            localError = null
-                        } else {
-                            callerId = p.id
-                            checked = emptySet()
-                            number = ""
-                            localError = null
+                            callerId = null
                         }
                     },
                     colors = pinkBtn(),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Llamar número") }
             } else {
-                pool.forEach { mc ->
-                    val on = mc.id in checked
+                leftover.forEach { mc ->
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 64.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (on) Glow.copy(alpha = 0.12f) else Card)
-                            .border(1.dp, if (on) Glow else Line, RoundedCornerShape(16.dp))
+                            .background(Card)
+                            .border(1.dp, Line, RoundedCornerShape(16.dp))
                             .clickable {
-                                checked = if (on) checked - mc.id else {
-                                    if (!lastShort && checked.size >= need) checked else checked + mc.id
+                                picked = picked + mc.id
+                                val next = forming + mc.id
+                                val left = leftover.filter { it.id != mc.id }
+                                if (next.size >= size || left.isEmpty()) {
+                                    groups = groups + listOf(next)
+                                    callerId = null
+                                    picked = emptyList()
                                 }
+                                localError = null
                             }
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,

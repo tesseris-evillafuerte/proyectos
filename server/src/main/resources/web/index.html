@@ -228,7 +228,29 @@
       return state.participants.findIndex(p => p.id === id) + 1;
     }
     function takenFilterIds() {
-      return new Set([...state.filterGroups.flat(), ...state.filterCurrent, state.retaCallerId].filter(Boolean));
+      return new Set([...state.filterGroups.flat(), ...state.filterCurrent, ...retaForming()].filter(Boolean));
+    }
+    function retaForming() {
+      if (!state.retaCallerId) return [];
+      return [state.retaCallerId, ...state.retaChecked];
+    }
+    function sealRetaIfFull() {
+      const forming = retaForming();
+      if (!forming.length) return;
+      const size = filterGroupSize();
+      const leftover = state.participants.filter(p => !takenFilterIds().has(p.id)).length;
+      if (forming.length >= size || leftover === 0) {
+        state.filterGroups = state.filterGroups.concat([forming]);
+        state.retaCallerId = null;
+        state.retaChecked = [];
+      }
+    }
+    function groupCard(ids, i) {
+      const rows = ids.map(id => {
+        const p = state.participants.find(x => x.id === id);
+        return personRow(p, "", numOf(id));
+      }).join("");
+      return `<div class="card"><h2>Grupo ${i}</h2>${rows}</div>`;
     }
     function remainingNums(extraTaken = []) {
       const taken = new Set([...takenFilterIds(), ...extraTaken]);
@@ -660,50 +682,42 @@
 
     function viewReta() {
       const size = filterGroupSize();
-      const taken = new Set(state.filterGroups.flat());
-      const caller = state.participants.find(p => p.id === state.retaCallerId);
+      const forming = retaForming();
+      const taken = takenFilterIds();
       const leftover = state.participants.filter(p => !taken.has(p.id));
-      const autoLast = leftover.length === 1 && !caller;
+      const autoLast = leftover.length === 1 && !forming.length;
       const draft = state.filterGroups.concat(autoLast ? [leftover.map(p => p.id)] : []);
-      const ready = state.participants.length >= 2 && draft.flat().length === state.participants.length && !caller;
-      const cards = state.filterGroups.map((g, i) => {
-        const rows = g.map(id => {
-          const p = state.participants.find(x => x.id === id);
-          return personRow(p, "", numOf(id));
-        }).join("");
-        return `<div class="card"><h2>Grupo ${i + 1}</h2>${rows}</div>`;
-      }).join("");
+      const ready = state.participants.length >= 2 && draft.flat().length === state.participants.length && !forming.length;
+      const sealed = state.filterGroups.map((g, i) => groupCard(g, i + 1)).join("");
+      const formingCard = forming.length ? groupCard(forming, state.filterGroups.length + 1) : "";
+      const lastShort = forming.length > 0 && leftover.length + forming.length <= size;
       let body = "";
       if (ready) {
         body = `<button class="gold" id="armarReta">Armar grupos</button>`;
-      } else if (!caller) {
+      } else if (!forming.length) {
         const remain = remainingNums();
         body = `
           <p>Quedan: ${remain.join(", ")}</p>
           <label>Número</label><input id="retaNum" inputmode="numeric" value="${esc(state.filterNumber)}" />
           <button class="primary" id="llamarReta">Llamar número</button>`;
       } else {
-        const pool = state.participants.filter(p => p.id !== caller.id && !taken.has(p.id));
-        const boxes = pool.map(p => {
-          const on = state.retaChecked.includes(p.id) ? " selected" : "";
-          return `<div class="row-pick${on}" data-reta="${p.id}">${personRow(p, "", numOf(p.id))}</div>`;
-        }).join("");
+        const boxes = leftover.map(p => `<div class="row-pick" data-reta="${p.id}">${personRow(p, "", numOf(p.id))}</div>`).join("");
         return `
           <div class="sticky-actions">
             <button class="ghost" id="toPhase">Volver</button>
             <h1>Reta o muere</h1>
-            <p>N° ${numOf(caller.id)} elige su grupo</p>
-            ${personRow(caller, "", numOf(caller.id))}
-            <button class="primary" id="cerrarReta">Cerrar grupo</button>
+            <p>N° ${numOf(forming[0])} abre el grupo. Toca y entra en vivo.</p>
+            ${formingCard}
+            ${lastShort || leftover.length === 0 ? `<button class="primary" id="cerrarReta">Cerrar grupo</button>` : ""}
           </div>
-          ${cards}
+          ${sealed}
           ${boxes}`;
       }
       return `
         <button class="ghost" id="toPhase">Volver</button>
         <h1>Reta o muere</h1>
-        <p>Se llama un número. Ese MC marca a los demás hasta completar el grupo de ${size}.</p>
-        ${cards}
+        <p>Se llama un número. Ese MC abre el grupo; cada toque suma a alguien con foto y nombre.</p>
+        ${sealed}
         ${body}`;
     }
 
@@ -838,37 +852,25 @@
         const people = state.participants;
         if (!Number.isInteger(n) || n < 1 || n > people.length) { state.error = "Ese número no está en la lista."; render(); return; }
         const p = people[n - 1];
-        const taken = new Set(state.filterGroups.flat());
-        if (taken.has(p.id)) { state.error = "Ese número ya está en un grupo."; render(); return; }
-        const rest = people.filter(x => !taken.has(x.id) && x.id !== p.id);
-        if (rest.length === 0) {
-          state.filterGroups = state.filterGroups.concat([[p.id]]);
-          state.retaCallerId = null;
-        } else {
-          state.retaCallerId = p.id;
-          state.retaChecked = [];
-        }
+        if (takenFilterIds().has(p.id)) { state.error = "Ese número ya está en un grupo."; render(); return; }
+        state.retaCallerId = p.id;
+        state.retaChecked = [];
+        sealRetaIfFull();
         state.filterNumber = "";
         state.error = "";
         render();
       });
       on("cerrarReta", () => {
-        const size = filterGroupSize();
-        const caller = state.retaCallerId;
-        if (!caller) return;
-        const taken = new Set(state.filterGroups.flat());
-        const pool = state.participants.filter(p => p.id !== caller && !taken.has(p.id));
-        const need = Math.max(0, size - 1);
-        const lastShort = pool.length <= need;
-        const picks = state.retaChecked.slice();
-        if (lastShort ? picks.length !== pool.length : picks.length !== need) {
-          state.error = lastShort ? "Marca a todos los que quedan." : ("Marca a " + need + ".");
-          render();
-          return;
+        const forming = retaForming();
+        if (!forming.length) return;
+        const leftover = state.participants.filter(p => !takenFilterIds().has(p.id));
+        state.retaChecked = state.retaChecked.concat(leftover.map(p => p.id));
+        sealRetaIfFull();
+        if (state.retaCallerId) {
+          state.filterGroups = state.filterGroups.concat([retaForming()]);
+          state.retaCallerId = null;
+          state.retaChecked = [];
         }
-        state.filterGroups = state.filterGroups.concat([[caller, ...picks]]);
-        state.retaCallerId = null;
-        state.retaChecked = [];
         state.error = "";
         render();
       });
@@ -998,15 +1000,10 @@
       });
       document.querySelectorAll("[data-reta]").forEach(el => el.onclick = () => {
         const id = el.getAttribute("data-reta");
-        const size = filterGroupSize();
-        const caller = state.retaCallerId;
-        const taken = new Set(state.filterGroups.flat());
-        const pool = state.participants.filter(p => p.id !== caller && !taken.has(p.id));
-        const need = Math.max(0, size - 1);
-        const lastShort = pool.length <= need;
-        const on = state.retaChecked.includes(id);
-        if (on) state.retaChecked = state.retaChecked.filter(x => x !== id);
-        else if (lastShort || state.retaChecked.length < need) state.retaChecked = state.retaChecked.concat(id);
+        if (!id || !state.retaCallerId) return;
+        if (retaForming().includes(id)) return;
+        state.retaChecked = state.retaChecked.concat(id);
+        sealRetaIfFull();
         render();
       });
       document.querySelectorAll("[data-del]").forEach(el => el.onclick = async (ev) => {
