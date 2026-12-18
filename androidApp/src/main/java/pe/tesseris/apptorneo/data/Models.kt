@@ -261,10 +261,16 @@ data class ConfirmWinnerIn(val winnerId: String? = null, val passIds: List<Strin
 @Serializable
 data class AnnulIn(val reason: String)
 
+@Serializable
+data class FormFilterGroupsIn(
+    val mode: String,
+    val groups: List<List<String>> = emptyList(),
+)
+
 fun statusEs(status: String) = when (status) {
     "BORRADOR" -> "Borrador"
     "INSCRIPCION" -> "Inscripción en mesa"
-    "INSCRIPCION_CERRADA" -> "Llave armada"
+    "INSCRIPCION_CERRADA" -> "Inscripción cerrada"
     "EN_CURSO" -> "En curso"
     "CERRADO" -> "Cerrado"
     else -> status

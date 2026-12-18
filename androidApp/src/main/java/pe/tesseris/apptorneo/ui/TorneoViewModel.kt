@@ -24,7 +24,7 @@ import pe.tesseris.apptorneo.data.TournamentPublic
 import pe.tesseris.apptorneo.data.unitPendingOpen
 
 enum class Dest {
-    Welcome, OrgLogin, JudgeJoin, OrgHub, Create, Tournaments, Home, Inscriptions, Bracket, Battle, JudgeGroups, Judge
+    Welcome, OrgLogin, JudgeJoin, OrgHub, Create, Tournaments, Home, Inscriptions, AddMc, Bracket, EscogeNumero, RetaOMuere, Battle, JudgeGroups, Judge
 }
 
 data class UiState(
@@ -166,6 +166,27 @@ class TorneoViewModel(
 
     fun openInscriptions() = _state.update { it.copy(dest = Dest.Inscriptions) }
 
+    fun openAddMc() = _state.update { it.copy(dest = Dest.AddMc) }
+
+    fun formFiltros(mode: String, groups: List<List<String>> = emptyList()) = run {
+        val id = _state.value.tournament!!.id
+        val br = api.formFilterGroups(id, mode, groups)
+        _state.update { it.copy(bracket = br, tournament = br.tournament, dest = Dest.Bracket) }
+        listen(id)
+    }
+
+    fun openEscogeNumero() = run {
+        val id = _state.value.tournament!!.id
+        val ps = api.participants(id)
+        _state.update { it.copy(participants = ps, dest = Dest.EscogeNumero) }
+    }
+
+    fun openRetaOMuere() = run {
+        val id = _state.value.tournament!!.id
+        val ps = api.participants(id)
+        _state.update { it.copy(participants = ps, dest = Dest.RetaOMuere) }
+    }
+
     fun openPhase(phaseId: String) = run {
         val id = _state.value.tournament!!.id
         val br = api.bracket(id)
@@ -194,7 +215,7 @@ class TorneoViewModel(
         val id = _state.value.tournament!!.id
         val r = api.addParticipant(id, name, contact, photoBase64)
         val ps = api.participants(id)
-        _state.update { it.copy(participants = ps, notice = r.warning?.warning ?: if (photoBase64 != null) "Inscrito con foto." else null) }
+        _state.update { it.copy(participants = ps, dest = Dest.Inscriptions, notice = r.warning?.warning ?: if (photoBase64 != null) "Inscrito con foto." else "Inscrito.") }
     }
 
     fun removeMc(pid: String) = run {

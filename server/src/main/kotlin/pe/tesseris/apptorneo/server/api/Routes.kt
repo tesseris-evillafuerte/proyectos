@@ -108,6 +108,10 @@ fun Application.api(service: AppService) {
                 val s = service.session(call.bearer())
                 call.respond(service.closeInscription(s, call.parameters["id"]!!))
             }
+            post("/tournaments/{id}/filter-groups") {
+                val s = service.session(call.bearer())
+                call.respond(service.formFilterGroups(s, call.parameters["id"]!!, call.receive<pe.tesseris.apptorneo.server.models.FormFilterGroupsIn>()))
+            }
             post("/tournaments/{id}/start") {
                 val s = service.session(call.bearer())
                 call.respond(service.startTournament(s, call.parameters["id"]!!))

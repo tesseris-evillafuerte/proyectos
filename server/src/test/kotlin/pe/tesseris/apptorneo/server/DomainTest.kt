@@ -17,6 +17,7 @@ import pe.tesseris.apptorneo.server.models.Score
 import pe.tesseris.apptorneo.server.models.ScoreIn
 import pe.tesseris.apptorneo.server.models.ScoringMode
 import pe.tesseris.apptorneo.server.models.FilterAdvanceMode
+import pe.tesseris.apptorneo.server.models.FormFilterGroupsIn
 import pe.tesseris.apptorneo.server.store.PhotoStore
 import pe.tesseris.apptorneo.server.store.Store
 import java.nio.file.Files
@@ -258,6 +259,8 @@ class FlowTest {
         val pin = svc.getTournament(s, t.id).pinDemo!!
         val j1 = svc.joinJudge(JoinIn(t.organizerPhone, pin, "J1"))
         svc.closeInscription(s, t.id, seed = 1)
+        assertTrue(svc.bracket(s, t.id).battles.none { it.isFilterGroup })
+        svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 1)
         svc.startTournament(s, t.id)
         val groups = svc.bracket(s, t.id).battles.filter { it.isFilterGroup && it.battle.status.name == "PENDIENTE" }
         assertEquals(2, groups.size)
@@ -297,6 +300,8 @@ class FlowTest {
         val pin = svc.getTournament(s, t.id).pinDemo!!
         val j1 = svc.joinJudge(JoinIn(t.organizerPhone, pin, "J1"))
         svc.closeInscription(s, t.id, seed = 2)
+        assertTrue(svc.bracket(s, t.id).battles.none { it.isFilterGroup })
+        svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 2)
         svc.startTournament(s, t.id)
         val groups = svc.bracket(s, t.id).battles.filter { it.isFilterGroup && it.battle.status.name == "PENDIENTE" }
         assertEquals(2, groups.size)
@@ -311,6 +316,89 @@ class FlowTest {
         val br = svc.bracket(s, t.id)
         val live = br.battles.filter { it.phase.type.name != "FILTROS" && it.mcs.size == 2 && it.battle.status.name == "PENDIENTE" }
         assertTrue(live.isNotEmpty(), "Los que pasan del filtro deben verse en la siguiente fase")
+    }
+
+    @Test
+    fun chocolatearArmaGruposDelTamanoConfigurado() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn(
+                "Chocolatear", "Lima", "2026-12-20",
+                ScoringMode.NUMERICO, 1, 1, PhaseType.FILTROS, 8,
+                filterGroupSize = 3,
+                filterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+                filterPassCount = 1,
+            ),
+        )
+        svc.publish(s, t.id)
+        listOf("Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete").forEach {
+            svc.addParticipant(s, t.id, ParticipantIn(it))
+        }
+        svc.closeInscription(s, t.id, seed = 4)
+        val br = svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 4)
+        val groups = br.battles.filter { it.isFilterGroup }
+        assertEquals(3, groups.size)
+        assertEquals(listOf(3, 3, 1), groups.map { it.mcs.size })
+        assertEquals("WALKOVER", groups.last().battle.decisionType?.name)
+    }
+
+    @Test
+    fun escogePorNumeroRespetaLosGruposEnviados() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn(
+                "Escoge", "Lima", "2026-12-20",
+                ScoringMode.NUMERICO, 1, 1, PhaseType.FILTROS, 8,
+                filterGroupSize = 2,
+                filterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+                filterPassCount = 1,
+            ),
+        )
+        svc.publish(s, t.id)
+        val ids = listOf("MC A", "MC B", "MC C", "MC D").map { svc.addParticipant(s, t.id, ParticipantIn(it)).first.id }
+        svc.closeInscription(s, t.id)
+        val br = svc.formFilterGroups(
+            s,
+            t.id,
+            FormFilterGroupsIn("ESCOGE_POR_NUMERO", listOf(listOf(ids[0], ids[2]), listOf(ids[1], ids[3]))),
+        )
+        val groups = br.battles.filter { it.isFilterGroup }
+        assertEquals(listOf(ids[0], ids[2]), groups[0].mcs.map { it.id })
+        assertEquals(listOf(ids[1], ids[3]), groups[1].mcs.map { it.id })
+    }
+
+    @Test
+    fun retaOMuereRechazaSiFaltaUnMc() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn(
+                "Reta", "Lima", "2026-12-20",
+                ScoringMode.NUMERICO, 1, 1, PhaseType.FILTROS, 8,
+                filterGroupSize = 2,
+                filterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+                filterPassCount = 1,
+            ),
+        )
+        svc.publish(s, t.id)
+        val ids = listOf("MC A", "MC B", "MC C", "MC D").map { svc.addParticipant(s, t.id, ParticipantIn(it)).first.id }
+        svc.closeInscription(s, t.id)
+        val ex = assertFailsWith<ApiException> {
+            svc.formFilterGroups(
+                s,
+                t.id,
+                FormFilterGroupsIn("RETA_O_MUERE", listOf(listOf(ids[0], ids[1]))),
+            )
+        }
+        assertEquals("bad_set", ex.code)
     }
 }
 

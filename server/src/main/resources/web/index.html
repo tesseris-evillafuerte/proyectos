@@ -111,6 +111,11 @@
       jPin: "",
       jAlias: "",
       ws: null,
+      filterGroups: [],
+      filterCurrent: [],
+      filterNumber: "",
+      retaCallerId: null,
+      retaChecked: [],
     };
 
     function esc(s) {
@@ -120,7 +125,7 @@
       return ({
         BORRADOR: "Borrador",
         INSCRIPCION: "Inscripción en mesa",
-        INSCRIPCION_CERRADA: "Llave armada",
+        INSCRIPCION_CERRADA: "Inscripción cerrada",
         EN_CURSO: "En curso",
         CERRADO: "Cerrado",
       })[s] || s;
@@ -154,11 +159,41 @@
         <svg viewBox="0 0 40 40" width="28" height="28" fill="#fff"><circle cx="20" cy="14" r="8"/><ellipse cx="20" cy="38" rx="14" ry="13"/></svg>
       </div>`;
     }
-    function personRow(p, rightHtml = "") {
+    function personRow(p, rightHtml = "", n = null) {
+      const num = n != null ? `<strong style="width:28px;flex-shrink:0">${n}</strong>` : "";
       return `<div class="row-person">
-        <div class="person">${avatarHtml(p)}<strong>${esc(p?.artisticName || "")}</strong></div>
+        <div class="person">${num}${avatarHtml(p)}<strong>${esc(p?.artisticName || "")}</strong></div>
         ${rightHtml}
       </div>`;
+    }
+
+    function filterGroupSize() {
+      const ph = (state.bracket?.phases || []).find(p => p.type === "FILTROS") || {};
+      return Math.max(2, ph.groupSize || state.tournament?.filterGroupSize || 4);
+    }
+    function resetFilterDraft() {
+      state.filterGroups = [];
+      state.filterCurrent = [];
+      state.filterNumber = "";
+      state.retaCallerId = null;
+      state.retaChecked = [];
+    }
+    function numOf(id) {
+      return state.participants.findIndex(p => p.id === id) + 1;
+    }
+    function takenFilterIds() {
+      return new Set([...state.filterGroups.flat(), ...state.filterCurrent, state.retaCallerId].filter(Boolean));
+    }
+    function remainingNums(extraTaken = []) {
+      const taken = new Set([...takenFilterIds(), ...extraTaken]);
+      return state.participants.map((p, i) => taken.has(p.id) ? null : String(i + 1)).filter(Boolean);
+    }
+    async function postFilterGroups(mode, groups) {
+      state.bracket = await api(`/api/tournaments/${state.tournament.id}/filter-groups`, { method: "POST", body: { mode, groups: groups || [] } });
+      state.tournament = state.bracket.tournament;
+      resetFilterDraft();
+      state.view = "phase";
+      render();
     }
 
     async function api(path, opts = {}) {
@@ -266,6 +301,7 @@
       const id = state.tournament.id;
       state.bracket = await api("/api/tournaments/" + id + "/bracket");
       state.tournament = state.bracket.tournament;
+      try { state.participants = await api("/api/tournaments/" + id + "/participants"); } catch { /* keep */ }
       state.selectedPhaseId = phaseId;
       connectWs(id);
       state.view = "phase";
@@ -316,7 +352,10 @@
       else if (state.view === "tournaments") html += viewTournaments();
       else if (state.view === "home") html += viewHome();
       else if (state.view === "inscriptions") html += viewInscriptions();
+      else if (state.view === "addMc") html += viewAddMc();
       else if (state.view === "phase") html += viewPhase();
+      else if (state.view === "escoge") html += viewEscoge();
+      else if (state.view === "reta") html += viewReta();
       else if (state.view === "battle") html += viewBattle();
       else html += viewHub();
       root.innerHTML = html;
@@ -454,12 +493,19 @@
 
     function viewInscriptions() {
       const t = state.tournament;
-      const people = (state.participants || []).map(p => `
-        <div class="card">${personRow(p, t.status === "INSCRIPCION" ? `<button class="danger" data-del="${p.id}">Eliminar</button>` : "")}</div>`).join("") || "<p>Nadie inscrito todavía.</p>";
+      const people = (state.participants || []).map((p, i) => `
+        <div class="card">${personRow(p, t.status === "INSCRIPCION" ? `<button class="danger" data-del="${p.id}">Eliminar</button>` : "", i + 1)}</div>`).join("") || "<p>Nadie inscrito todavía.</p>";
       return `
         <button class="ghost" id="toHome">Volver</button>
         <h1>Inscripciones</h1>
-        ${t.status === "INSCRIPCION" ? `
+        ${people}
+        ${t.status === "INSCRIPCION" ? `<button class="primary" id="irAgregar">Agregar</button>` : ""}`;
+    }
+
+    function viewAddMc() {
+      return `
+        <button class="ghost" id="toInscripciones">Volver</button>
+        <h1>Agregar</h1>
         <div class="card">
           <label>Nombre artístico</label><input id="mcName" />
           <label>Celular (opcional)</label><input id="mcPhone" />
@@ -472,8 +518,7 @@
           <input id="mcPhoto" type="file" accept="image/*" class="hidden" />
           <p id="mcPhotoHint">${pendingPhotoFile ? "Foto lista: " + esc(pendingPhotoFile.name) : "Cámara o un archivo"}</p>
           <button class="primary" id="inscribir">Agregar</button>
-        </div>` : ""}
-        ${people}`;
+        </div>`;
     }
 
     function viewPhase() {
@@ -488,12 +533,89 @@
           ? `<button class="primary" data-openb="${b.battle.id}">Abrir</button>`
           : `<button class="ghost" data-battle="${b.battle.id}">Ver</button>`;
         return `<div class="card"><h2>${esc(unitTitle(phaseType, i + 1))}</h2>${rows}<div class="card-foot">${action}</div></div>`;
-      }).join("") || `<p>Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.</p>`;
+      }).join("");
+      let empty = "";
+      if (!items) {
+        if (phaseType === "FILTROS") {
+          empty = `
+            <p>Arma los grupos.</p>
+            <button class="choice" id="chocolatear" type="button">Chocolatear</button>
+            <button class="choice" id="irEscoge" type="button">Escoge por número</button>
+            <button class="choice" id="irReta" type="button">Reta o muere</button>`;
+        } else {
+          empty = `<p>Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.</p>`;
+        }
+      }
       return `
         <button class="ghost" id="toHome">Volver</button>
         <h1>${esc(phaseLabel(phaseType))}</h1>
         <p>${esc(sizeLine(phaseType, ph?.groupSize || 2, ph?.advanceCount || 1, ph?.selectionType))}</p>
-        ${items}`;
+        ${items || empty}`;
+    }
+
+    function viewEscoge() {
+      const size = filterGroupSize();
+      const draft = state.filterGroups.concat(state.filterCurrent.length ? [state.filterCurrent] : []);
+      const ready = state.participants.length >= 2 && draft.flat().length === state.participants.length;
+      const cards = draft.map((g, i) => `<div class="card"><h2>Grupo ${i + 1}</h2><p>${g.map(id => numOf(id)).join(" · ")}</p></div>`).join("");
+      const remain = remainingNums();
+      return `
+        <button class="ghost" id="toPhase">Volver</button>
+        <h1>Escoge por número</h1>
+        <p>Grupos de ${size}. Elige el número, sin ver el nombre.</p>
+        ${cards}
+        ${remain.length ? `<p>Quedan: ${remain.join(", ")}</p>` : ""}
+        ${ready ? `<button class="gold" id="armarEscoge">Armar grupos</button>` : `
+          <label>Número</label><input id="escogeNum" inputmode="numeric" value="${esc(state.filterNumber)}" />
+          <button class="primary" id="sumarEscoge">Sumar al grupo</button>`}`;
+    }
+
+    function viewReta() {
+      const size = filterGroupSize();
+      const taken = new Set(state.filterGroups.flat());
+      const caller = state.participants.find(p => p.id === state.retaCallerId);
+      const leftover = state.participants.filter(p => !taken.has(p.id));
+      const autoLast = leftover.length === 1 && !caller;
+      const draft = state.filterGroups.concat(autoLast ? [leftover.map(p => p.id)] : []);
+      const ready = state.participants.length >= 2 && draft.flat().length === state.participants.length && !caller;
+      const cards = state.filterGroups.map((g, i) => {
+        const rows = g.map(id => {
+          const p = state.participants.find(x => x.id === id);
+          return personRow(p, "", numOf(id));
+        }).join("");
+        return `<div class="card"><h2>Grupo ${i + 1}</h2>${rows}</div>`;
+      }).join("");
+      let body = "";
+      if (ready) {
+        body = `<button class="gold" id="armarReta">Armar grupos</button>`;
+      } else if (!caller) {
+        const remain = remainingNums();
+        body = `
+          <p>Quedan: ${remain.join(", ")}</p>
+          <label>Número</label><input id="retaNum" inputmode="numeric" value="${esc(state.filterNumber)}" />
+          <button class="primary" id="llamarReta">Llamar número</button>`;
+      } else {
+        const pool = state.participants.filter(p => p.id !== caller.id && !taken.has(p.id));
+        const need = Math.max(0, size - 1);
+        const lastShort = pool.length <= need;
+        const boxes = pool.map(p => {
+          const on = state.retaChecked.includes(p.id) ? "checked" : "";
+          return `<label><input type="checkbox" class="retaPick" value="${p.id}" ${on}/> ${esc(p.artisticName)}</label><br/>`;
+        }).join("");
+        body = `
+          <div class="card">
+            <h2>N° ${numOf(caller.id)} elige su grupo</h2>
+            <p>${esc(caller.artisticName)}</p>
+            ${boxes}
+            <button class="primary" id="cerrarReta">Cerrar grupo</button>
+          </div>`;
+      }
+      return `
+        <button class="ghost" id="toPhase">Volver</button>
+        <h1>Reta o muere</h1>
+        <p>Se llama un número. Ese MC marca a los demás hasta completar el grupo de ${size}.</p>
+        ${cards}
+        ${body}`;
     }
 
     function viewBattle() {
@@ -579,8 +701,82 @@
       on("irTorneos", async () => { try { await loadTournaments(); state.view = "tournaments"; render(); } catch (e) { state.error = e.message; render(); } });
       on("volverLista", async () => { await loadTournaments(); state.view = "tournaments"; render(); });
       on("irInscripciones", () => { state.view = "inscriptions"; render(); });
+      on("irAgregar", () => { pendingPhotoFile = null; state.view = "addMc"; render(); });
+      on("toInscripciones", () => { state.view = "inscriptions"; render(); });
       on("toHome", () => { state.view = "home"; render(); });
       on("toPhase", () => { state.view = "phase"; render(); });
+      on("chocolatear", async () => { try { await postFilterGroups("CHOCOLATEAR", []); } catch (e) { state.error = e.message; render(); } });
+      on("irEscoge", () => { resetFilterDraft(); state.view = "escoge"; render(); });
+      on("irReta", () => { resetFilterDraft(); state.view = "reta"; render(); });
+      on("sumarEscoge", () => {
+        const size = filterGroupSize();
+        const n = Number($("#escogeNum")?.value || "");
+        const people = state.participants;
+        if (!Number.isInteger(n) || n < 1 || n > people.length) { state.error = "Ese número no está en la lista."; render(); return; }
+        const p = people[n - 1];
+        const taken = takenFilterIds();
+        if (taken.has(p.id)) { state.error = "Ese número ya está en un grupo."; render(); return; }
+        const next = state.filterCurrent.concat(p.id);
+        const leftover = people.length - taken.size - 1;
+        if (next.length >= size || leftover === 0) {
+          state.filterGroups = state.filterGroups.concat([next]);
+          state.filterCurrent = [];
+        } else {
+          state.filterCurrent = next;
+        }
+        state.filterNumber = "";
+        state.error = "";
+        render();
+      });
+      on("armarEscoge", async () => {
+        const draft = state.filterGroups.concat(state.filterCurrent.length ? [state.filterCurrent] : []);
+        try { await postFilterGroups("ESCOGE_POR_NUMERO", draft); } catch (e) { state.error = e.message; render(); }
+      });
+      on("llamarReta", () => {
+        const n = Number($("#retaNum")?.value || "");
+        const people = state.participants;
+        if (!Number.isInteger(n) || n < 1 || n > people.length) { state.error = "Ese número no está en la lista."; render(); return; }
+        const p = people[n - 1];
+        const taken = new Set(state.filterGroups.flat());
+        if (taken.has(p.id)) { state.error = "Ese número ya está en un grupo."; render(); return; }
+        const rest = people.filter(x => !taken.has(x.id) && x.id !== p.id);
+        if (rest.length === 0) {
+          state.filterGroups = state.filterGroups.concat([[p.id]]);
+          state.retaCallerId = null;
+        } else {
+          state.retaCallerId = p.id;
+          state.retaChecked = [];
+        }
+        state.filterNumber = "";
+        state.error = "";
+        render();
+      });
+      on("cerrarReta", () => {
+        const size = filterGroupSize();
+        const caller = state.retaCallerId;
+        if (!caller) return;
+        const taken = new Set(state.filterGroups.flat());
+        const pool = state.participants.filter(p => p.id !== caller && !taken.has(p.id));
+        const need = Math.max(0, size - 1);
+        const lastShort = pool.length <= need;
+        const picks = [...document.querySelectorAll(".retaPick:checked")].map(el => el.value);
+        if (lastShort ? picks.length !== pool.length : picks.length !== need) {
+          state.error = lastShort ? "Marca a todos los que quedan." : ("Marca a " + need + ".");
+          state.retaChecked = picks;
+          render();
+          return;
+        }
+        state.filterGroups = state.filterGroups.concat([[caller, ...picks]]);
+        state.retaCallerId = null;
+        state.retaChecked = [];
+        state.error = "";
+        render();
+      });
+      on("armarReta", async () => {
+        const leftover = state.participants.filter(p => !state.filterGroups.flat().includes(p.id));
+        const draft = leftover.length === 1 ? state.filterGroups.concat([leftover.map(p => p.id)]) : state.filterGroups;
+        try { await postFilterGroups("RETA_O_MUERE", draft); } catch (e) { state.error = e.message; render(); }
+      });
       on("verGrupos", async () => { await loadJudgeGroups(); });
       on("pedirOtp", async () => {
         try {
@@ -647,6 +843,7 @@
           if (r.warning) state.notice = r.warning.warning;
           pendingPhotoFile = null;
           state.participants = await api(`/api/tournaments/${state.tournament.id}/participants`);
+          state.view = "inscriptions";
           render();
         } catch (e) { state.error = e.message; render(); }
       });

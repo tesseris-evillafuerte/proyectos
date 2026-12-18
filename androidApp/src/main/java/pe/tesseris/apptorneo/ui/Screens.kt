@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -112,7 +113,10 @@ fun AppScreen(vm: TorneoViewModel, state: UiState) {
                 Dest.Tournaments -> Tournaments(vm, state)
                 Dest.Home -> TournamentHome(vm, state)
                 Dest.Inscriptions -> Inscriptions(vm, state)
+                Dest.AddMc -> AddMc(vm, state)
                 Dest.Bracket -> PhaseGroups(vm, state)
+                Dest.EscogeNumero -> EscogeNumero(vm, state)
+                Dest.RetaOMuere -> RetaOMuere(vm, state)
                 Dest.Battle -> BattleOrg(vm, state)
                 Dest.JudgeGroups -> JudgeGroups(vm, state)
                 Dest.Judge -> Judge(vm, state)
@@ -317,65 +321,11 @@ private fun Inscriptions(vm: TorneoViewModel, state: UiState) {
     TextButton(onClick = { vm.go(Dest.Home) }) { Text("Volver") }
     Text("Inscripciones", style = MaterialTheme.typography.headlineLarge)
     Spacer(Modifier.height(8.dp))
-    if (t.status == "INSCRIPCION") {
-        var n by remember { mutableStateOf("") }
-        var c by remember { mutableStateOf("") }
-        var photo by remember { mutableStateOf<String?>(null) }
-        val ctx = LocalContext.current
-        val cameraUri = remember { mutableStateOf<Uri?>(null) }
-        val photoChooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-            val uri = result.data?.data
-                ?: result.data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-                ?: cameraUri.value
-            if (uri != null) photo = encodePhoto(ctx, uri)
-        }
-        lateinit var openChooser: () -> Unit
-        val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { openChooser() }
-        openChooser = {
-            val dir = File(ctx.cacheDir, "photos").apply { mkdirs() }
-            val file = File.createTempFile("mc_", ".jpg", dir)
-            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.photos", file)
-            cameraUri.value = uri
-            val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-                putExtra(MediaStore.EXTRA_OUTPUT, uri)
-                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            ctx.packageManager.queryIntentActivities(camera, PackageManager.MATCH_DEFAULT_ONLY).forEach {
-                ctx.grantUriPermission(
-                    it.activityInfo.packageName,
-                    uri,
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }
-            val gallery = Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "image/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-            }
-            val pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply { type = "image/*" }
-            val chooser = Intent.createChooser(gallery, "Foto").apply {
-                putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera, pick))
-            }
-            photoChooser.launch(chooser)
-        }
-        OutlinedTextField(n, { n = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Nombre artístico") })
-        OutlinedTextField(c, { c = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Celular (opcional)") })
-        OutlinedButton(
-            onClick = {
-                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                    camPerm.launch(Manifest.permission.CAMERA)
-                } else {
-                    openChooser()
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (photo == null) "Foto: cámara o archivo" else "Foto lista") }
-        Button(onClick = { vm.addMc(n, c.ifBlank { null }, photo); n = ""; c = ""; photo = null }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Agregar") }
-        Spacer(Modifier.height(12.dp))
-    }
-    state.participants.forEach { p ->
+    if (state.participants.isEmpty()) Text("Nadie inscrito todavía.", color = Muted)
+    state.participants.forEachIndexed { i, p ->
         CardBox {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
                 Avatar(p, state.baseUrl)
                 Spacer(Modifier.width(12.dp))
                 Text(p.artisticName, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -386,7 +336,74 @@ private fun Inscriptions(vm: TorneoViewModel, state: UiState) {
         }
         Spacer(Modifier.height(8.dp))
     }
-    if (state.participants.isEmpty()) Text("Nadie inscrito todavía.", color = Muted)
+    if (t.status == "INSCRIPCION") {
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { vm.openAddMc() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Agregar") }
+    }
+}
+
+@Composable
+private fun AddMc(vm: TorneoViewModel, state: UiState) {
+    var n by remember { mutableStateOf("") }
+    var c by remember { mutableStateOf("") }
+    var photo by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    val cameraUri = remember { mutableStateOf<Uri?>(null) }
+    val photoChooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val uri = result.data?.data
+            ?: result.data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            ?: cameraUri.value
+        if (uri != null) photo = encodePhoto(ctx, uri)
+    }
+    lateinit var openChooser: () -> Unit
+    val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { openChooser() }
+    openChooser = {
+        val dir = File(ctx.cacheDir, "photos").apply { mkdirs() }
+        val file = File.createTempFile("mc_", ".jpg", dir)
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.photos", file)
+        cameraUri.value = uri
+        val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.packageManager.queryIntentActivities(camera, PackageManager.MATCH_DEFAULT_ONLY).forEach {
+            ctx.grantUriPermission(
+                it.activityInfo.packageName,
+                uri,
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        val gallery = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        val pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply { type = "image/*" }
+        val chooser = Intent.createChooser(gallery, "Foto").apply {
+            putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera, pick))
+        }
+        photoChooser.launch(chooser)
+    }
+    TextButton(onClick = { vm.go(Dest.Inscriptions) }) { Text("Volver") }
+    Text("Agregar", style = MaterialTheme.typography.headlineLarge)
+    OutlinedTextField(n, { n = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Nombre artístico") })
+    OutlinedTextField(c, { c = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Celular (opcional)") })
+    OutlinedButton(
+        onClick = {
+            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                camPerm.launch(Manifest.permission.CAMERA)
+            } else {
+                openChooser()
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (photo == null) "Foto: cámara o archivo" else "Foto lista") }
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = { if (n.isNotBlank()) vm.addMc(n, c.ifBlank { null }, photo) },
+        colors = pinkBtn(),
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Agregar") }
 }
 
 @Composable
@@ -399,7 +416,15 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
     if (ph != null) Text(sizeLine(ph.type, ph.groupSize, ph.advanceCount, ph.selectionType), color = Muted)
     Spacer(Modifier.height(12.dp))
     val groups = br.battles.filter { ph == null || it.phase.id == ph.id }
-    if (groups.isEmpty()) Text("Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.", color = Muted)
+    if (groups.isEmpty() && phaseType == "FILTROS") {
+        Text("Arma los grupos.", color = Muted)
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { vm.formFiltros("CHOCOLATEAR") }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Chocolatear") }
+        Button(onClick = { vm.openEscogeNumero() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Escoge por número") }
+        Button(onClick = { vm.openRetaOMuere() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Reta o muere") }
+    } else if (groups.isEmpty()) {
+        Text("Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.", color = Muted)
+    }
     groups.forEachIndexed { i, b ->
             val members = if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)
             CardBox {
@@ -423,6 +448,199 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
             }
             Spacer(Modifier.height(8.dp))
         }
+}
+
+@Composable
+private fun EscogeNumero(vm: TorneoViewModel, state: UiState) {
+    val people = state.participants
+    val size = state.bracket?.phases?.firstOrNull { it.type == "FILTROS" }?.groupSize
+        ?: state.tournament?.filterGroupSize?.coerceAtLeast(2) ?: 4
+    var groups by remember { mutableStateOf(listOf<List<String>>()) }
+    var current by remember { mutableStateOf(listOf<String>()) }
+    var number by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val taken = (groups.flatten() + current).toSet()
+    fun numOf(id: String) = people.indexOfFirst { it.id == id } + 1
+    fun addNumber() {
+        val n = number.trim().toIntOrNull()
+        if (n == null || n !in 1..people.size) {
+            localError = "Ese número no está en la lista."
+            return
+        }
+        val p = people[n - 1]
+        if (p.id in taken) {
+            localError = "Ese número ya está en un grupo."
+            return
+        }
+        val next = current + p.id
+        val leftover = people.size - taken.size - 1
+        if (next.size >= size || leftover == 0) {
+            groups = groups + listOf(next)
+            current = emptyList()
+        } else {
+            current = next
+        }
+        number = ""
+        localError = null
+    }
+    val draft = groups + listOfNotNull(current.takeIf { it.isNotEmpty() })
+    val ready = draft.flatten().toSet() == people.map { it.id }.toSet() && people.size >= 2
+    TextButton(onClick = { vm.go(Dest.Bracket) }) { Text("Volver") }
+    Text("Escoge por número", style = MaterialTheme.typography.headlineLarge)
+    Text("Grupos de $size. Elige el número, sin ver el nombre.", color = Muted)
+    Spacer(Modifier.height(8.dp))
+    if (localError != null) Text(localError!!, color = MaterialTheme.colorScheme.error)
+    draft.forEachIndexed { i, g ->
+        CardBox {
+            Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
+            Text(g.joinToString(" · ") { numOf(it).toString() }, color = Ink)
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    val remainingNums = people.mapIndexedNotNull { i, p -> if (p.id !in taken) (i + 1).toString() else null }
+    if (remainingNums.isNotEmpty()) Text("Quedan: ${remainingNums.joinToString(", ")}", color = Muted)
+    if (!ready) {
+        OutlinedTextField(
+            number,
+            { number = it.filter { ch -> ch.isDigit() } },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Número") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        Button(onClick = { addNumber() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Sumar al grupo") }
+    }
+    if (ready) {
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { vm.formFiltros("ESCOGE_POR_NUMERO", draft) }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Armar grupos") }
+    }
+}
+
+@Composable
+private fun RetaOMuere(vm: TorneoViewModel, state: UiState) {
+    val people = state.participants
+    val size = state.bracket?.phases?.firstOrNull { it.type == "FILTROS" }?.groupSize
+        ?: state.tournament?.filterGroupSize?.coerceAtLeast(2) ?: 4
+    var groups by remember { mutableStateOf(listOf<List<String>>()) }
+    var callerId by remember { mutableStateOf<String?>(null) }
+    var checked by remember { mutableStateOf(setOf<String>()) }
+    var number by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val taken = (groups.flatten() + listOfNotNull(callerId)).toSet()
+    fun numOf(id: String) = people.indexOfFirst { it.id == id } + 1
+    val caller = people.firstOrNull { it.id == callerId }
+    val pool = people.filter { it.id !in taken }
+    fun confirmGroup() {
+        val cid = callerId ?: return
+        val g = listOf(cid) + checked.toList()
+        groups = groups + listOf(g)
+        callerId = null
+        checked = emptySet()
+        number = ""
+        localError = null
+    }
+    val leftoverAfterGroups = people.filter { it.id !in groups.flatten() }
+    val autoLast = leftoverAfterGroups.size == 1
+    val draft = groups + if (autoLast) listOf(leftoverAfterGroups.map { it.id }) else emptyList()
+    val ready = draft.flatten().toSet() == people.map { it.id }.toSet() && people.size >= 2 && callerId == null
+    TextButton(onClick = { vm.go(Dest.Bracket) }) { Text("Volver") }
+    Text("Reta o muere", style = MaterialTheme.typography.headlineLarge)
+    Text("Se llama un número. Ese MC marca a los demás hasta completar el grupo de $size.", color = Muted)
+    Spacer(Modifier.height(8.dp))
+    if (localError != null) Text(localError!!, color = MaterialTheme.colorScheme.error)
+    groups.forEachIndexed { i, g ->
+        CardBox {
+            Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
+            g.forEach { id ->
+                val mc = people.firstOrNull { it.id == id }
+                if (mc != null) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${numOf(id)}", modifier = Modifier.width(28.dp))
+                        Avatar(mc, state.baseUrl)
+                        Spacer(Modifier.width(12.dp))
+                        Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    if (ready) {
+        Button(onClick = { vm.formFiltros("RETA_O_MUERE", draft) }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Armar grupos") }
+    } else if (caller == null) {
+        val remainingNums = people.mapIndexedNotNull { i, p -> if (p.id !in groups.flatten()) (i + 1).toString() else null }
+        Text("Quedan: ${remainingNums.joinToString(", ")}", color = Muted)
+        OutlinedTextField(
+            number,
+            { number = it.filter { ch -> ch.isDigit() } },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Número") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        Button(
+            onClick = {
+                val n = number.trim().toIntOrNull()
+                if (n == null || n !in 1..people.size) {
+                    localError = "Ese número no está en la lista."
+                    return@Button
+                }
+                val p = people[n - 1]
+                if (p.id in groups.flatten()) {
+                    localError = "Ese número ya está en un grupo."
+                    return@Button
+                }
+                val rest = people.filter { it.id !in groups.flatten() && it.id != p.id }
+                if (rest.isEmpty()) {
+                    groups = groups + listOf(listOf(p.id))
+                    number = ""
+                    localError = null
+                } else {
+                    callerId = p.id
+                    checked = emptySet()
+                    number = ""
+                    localError = null
+                }
+            },
+            colors = pinkBtn(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Llamar número") }
+    } else {
+        Text("N° ${numOf(caller.id)} elige su grupo", style = MaterialTheme.typography.titleLarge)
+        Text(caller.artisticName, color = Muted)
+        val need = (size - 1).coerceAtLeast(0)
+        val lastShort = pool.size <= need
+        pool.forEach { mc ->
+            val on = mc.id in checked
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    checked = if (on) checked - mc.id else {
+                        if (!lastShort && checked.size >= need) checked else checked + mc.id
+                    }
+                }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = on,
+                    onCheckedChange = { want ->
+                        checked = if (want) {
+                            if (!lastShort && checked.size >= need) checked else checked + mc.id
+                        } else {
+                            checked - mc.id
+                        }
+                    },
+                )
+                Avatar(mc, state.baseUrl)
+                Spacer(Modifier.width(12.dp))
+                Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        val canConfirm = if (lastShort) checked.size == pool.size else checked.size == need
+        Button(
+            onClick = { if (canConfirm) confirmGroup() else localError = "Marca a ${if (lastShort) "todos los que quedan" else "$need"}." },
+            colors = pinkBtn(),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = canConfirm,
+        ) { Text("Cerrar grupo") }
+    }
 }
 
 @Composable

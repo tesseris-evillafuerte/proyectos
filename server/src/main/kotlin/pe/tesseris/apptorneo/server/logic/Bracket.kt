@@ -49,6 +49,7 @@ object BracketEngine {
         participants: List<Participant>,
         rng: Random = Random.Default,
         now: Long = System.currentTimeMillis(),
+        formFirstGroups: Boolean = true,
     ): GeneratedBracket {
         if (participants.size < 2) {
             throw ApiException(400, "Se necesitan al menos 2 MCs para armar la llave.", "need_players")
@@ -72,7 +73,8 @@ object BracketEngine {
             )
         }
         val first = phases.first()
-        val battles = groupsOf(tournamentId, first, shuffled.map { it.id }, now)
+        val skipFiltros = !formFirstGroups && first.type == PhaseType.FILTROS
+        val battles = if (skipFiltros) emptyList() else groupsOf(tournamentId, first, shuffled.map { it.id }, now)
         return GeneratedBracket(
             phases = phases,
             battles = battles,
@@ -82,6 +84,10 @@ object BracketEngine {
 
     fun groupsOf(tournamentId: String, phase: Phase, playerIds: List<String>, now: Long): List<Battle> {
         val chunks = FilterEngine.chunkGroups(playerIds, phase.groupSize.coerceAtLeast(2))
+        return groupsOfChunks(tournamentId, phase, chunks, now)
+    }
+
+    fun groupsOfChunks(tournamentId: String, phase: Phase, chunks: List<List<String>>, now: Long): List<Battle> {
         return chunks.mapIndexed { i, ids ->
             val a = ids.getOrNull(0)
             val b = ids.getOrNull(1)

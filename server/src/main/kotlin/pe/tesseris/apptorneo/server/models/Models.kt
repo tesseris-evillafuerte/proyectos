@@ -275,6 +275,12 @@ data class ConfirmWinnerIn(val winnerId: String? = null, val passIds: List<Strin
 data class AnnulIn(val reason: String)
 
 @Serializable
+data class FormFilterGroupsIn(
+    val mode: String,
+    val groups: List<List<String>> = emptyList(),
+)
+
+@Serializable
 data class PinOut(val pin: String)
 
 @Serializable

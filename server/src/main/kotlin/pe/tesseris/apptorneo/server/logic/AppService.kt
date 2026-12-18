@@ -9,6 +9,7 @@ import pe.tesseris.apptorneo.server.models.ClockState
 import pe.tesseris.apptorneo.server.models.ConfirmWinnerIn
 import pe.tesseris.apptorneo.server.models.CreateTournamentIn
 import pe.tesseris.apptorneo.server.models.DuplicateWarning
+import pe.tesseris.apptorneo.server.models.FormFilterGroupsIn
 import pe.tesseris.apptorneo.server.models.JoinIn
 import pe.tesseris.apptorneo.server.models.JudgeSession
 import pe.tesseris.apptorneo.server.models.MeOut
@@ -337,11 +338,13 @@ class AppService(
             }
             val players = participants.filter { it.tournamentId == tournamentId }
             val rng = if (seed != null) Random(seed) else Random.Default
+            val configs = PhaseConfigs.resolve(t)
             val generated = BracketEngine.generate(
                 t.id,
-                PhaseConfigs.resolve(t),
+                configs,
                 players,
                 rng,
+                formFirstGroups = configs.firstOrNull()?.type != PhaseType.FILTROS,
             )
             phases.removeAll { it.tournamentId == tournamentId }
             battles.removeAll { it.tournamentId == tournamentId }
@@ -358,6 +361,60 @@ class AppService(
             hub.broadcast(tournamentId, "bracket", null)
         }
         return bracket(session, tournamentId)
+    }
+
+    fun formFilterGroups(session: Session, tournamentId: String, body: FormFilterGroupsIn, seed: Int? = null): BracketView {
+        requireOrganizerOwner(session, tournamentId)
+        store.write {
+            val t = tournaments.first { it.id == tournamentId }
+            if (t.status != TournamentStatus.INSCRIPCION_CERRADA && t.status != TournamentStatus.EN_CURSO) {
+                throw ApiException(409, "Cierra la inscripción antes de armar los grupos.", "bad_status")
+            }
+            val phase = phases.filter { it.tournamentId == tournamentId }.minByOrNull { it.order }
+                ?: throw ApiException(409, "Todavía no hay fase de filtros.", "no_phase")
+            if (phase.type != PhaseType.FILTROS) {
+                throw ApiException(400, "Esto solo arma grupos de filtros.", "not_filtros")
+            }
+            val existing = battles.filter { it.phaseId == phase.id }
+            if (existing.any { it.status == BattleStatus.ABIERTA || it.status == BattleStatus.CERRADA }) {
+                throw ApiException(409, "Ya hay grupos de filtros en juego.", "groups_live")
+            }
+            val players = participants.filter { it.tournamentId == tournamentId }.sortedBy { it.createdAt }
+            if (players.size < 2) throw ApiException(400, "Se necesitan al menos 2 MCs.", "need_players")
+            val size = phase.groupSize.coerceAtLeast(2)
+            val chunks = when (body.mode) {
+                "CHOCOLATEAR" -> {
+                    val rng = if (seed != null) Random(seed) else Random.Default
+                    FilterEngine.chunkGroups(players.map { it.id }.shuffled(rng), size)
+                }
+                "ESCOGE_POR_NUMERO", "RETA_O_MUERE" -> {
+                    val groups = body.groups.map { it.filter { id -> id.isNotBlank() } }.filter { it.isNotEmpty() }
+                    validateManualGroups(players.map { it.id }, groups, size)
+                    groups
+                }
+                else -> throw ApiException(400, "Elige Chocolatear, Escoge por número o Reta o muere.", "bad_mode")
+            }
+            battles.removeAll { it.phaseId == phase.id }
+            battles += BracketEngine.groupsOfChunks(tournamentId, phase, chunks, System.currentTimeMillis())
+            hub.broadcast(tournamentId, "bracket", null)
+        }
+        return bracket(session, tournamentId)
+    }
+
+    private fun validateManualGroups(playerIds: List<String>, groups: List<List<String>>, size: Int) {
+        if (groups.isEmpty()) throw ApiException(400, "Arma al menos un grupo.", "no_groups")
+        val flat = groups.flatten()
+        if (flat.size != flat.toSet().size) throw ApiException(400, "Un MC no puede estar en dos grupos.", "dup_mc")
+        if (flat.toSet() != playerIds.toSet()) {
+            throw ApiException(400, "Tienen que entrar todos los inscritos, sin agregar a nadie de más.", "bad_set")
+        }
+        groups.dropLast(1).forEach { g ->
+            if (g.size != size) throw ApiException(400, "Cada grupo va de $size MCs (el último puede quedar corto).", "bad_size")
+        }
+        val last = groups.last()
+        if (last.isEmpty() || last.size > size) {
+            throw ApiException(400, "El último grupo no cuadra (máx. $size).", "bad_last")
+        }
     }
 
     fun startTournament(session: Session, tournamentId: String): TournamentPublic {
