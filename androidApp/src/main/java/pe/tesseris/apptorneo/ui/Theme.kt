@@ -1,19 +1,19 @@
 package pe.tesseris.apptorneo.ui
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.Typography
 
-val Ink = Color(0xFF171717)
-val Paper = Color(0xFFF7F6F3)
-val Card = Color(0xFFFFFFFF)
-val Line = Color(0xFFE4E2DC)
-val Muted = Color(0xFF6B6B6B)
+val Ink = Color(0xFFF3F2EE)
+val Paper = Color(0xFF111111)
+val Card = Color(0xFF1A1A1A)
+val Line = Color(0xFF2C2C2C)
+val Muted = Color(0xFF9B9B97)
 
 @Deprecated("Usar Ink")
 val Pink = Ink
@@ -23,17 +23,21 @@ val Gold = Ink
 val Mint = Muted
 val Bg = Paper
 
-private val colors = lightColorScheme(
+private val colors = darkColorScheme(
     primary = Ink,
-    onPrimary = Color.White,
+    onPrimary = Paper,
     secondary = Ink,
-    onSecondary = Color.White,
+    onSecondary = Paper,
     tertiary = Muted,
     background = Paper,
     onBackground = Ink,
     surface = Card,
     onSurface = Ink,
-    error = Color(0xFF8B1E2D),
+    surfaceVariant = Card,
+    onSurfaceVariant = Muted,
+    outline = Line,
+    error = Color(0xFFE08A8A),
+    onError = Paper,
 )
 
 private val type = Typography(

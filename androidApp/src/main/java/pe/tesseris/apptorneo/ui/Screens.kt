@@ -956,13 +956,14 @@ private fun Choice(label: String, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
+            .background(Card)
             .border(1.dp, Line, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 22.dp, vertical = 28.dp),
     )
 }
 
-@Composable private fun primaryBtn() = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = androidx.compose.ui.graphics.Color.White)
+@Composable private fun primaryBtn() = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Paper)
 @Composable private fun pinkBtn() = primaryBtn()
 @Composable private fun goldBtn() = primaryBtn()
 @Composable private fun mintBtn() = primaryBtn()
