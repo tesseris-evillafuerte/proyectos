@@ -9,9 +9,10 @@ import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
-import io.ktor.server.response.respondRedirect
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.head
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
@@ -37,8 +38,14 @@ import pe.tesseris.apptorneo.server.models.VerifyOtpIn
 
 fun Application.api(service: AppService) {
     routing {
-        get("/") { call.respondRedirect("/web/index.html", permanent = false) }
+        get("/") {
+            val html = javaClass.classLoader.getResource("web/index.html")?.readText()
+                ?: error("Falta web/index.html")
+            call.respondText(html, ContentType.Text.Html)
+        }
+        head("/") { call.respond(HttpStatusCode.OK) }
         staticResources("/web", "web")
+        head("/web/index.html") { call.respond(HttpStatusCode.OK) }
         get("/health") {
             call.respond(pe.tesseris.apptorneo.server.models.OkOut(true, "torneo-freestyle"))
         }
