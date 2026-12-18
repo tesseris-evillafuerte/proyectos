@@ -319,6 +319,7 @@ private fun TournamentHome(vm: TorneoViewModel, state: UiState) {
 @Composable
 private fun Inscriptions(vm: TorneoViewModel, state: UiState) {
     val t = state.tournament ?: return
+    val canEditInsc = if (t.startsWithFiltros()) !t.filtersLocked else t.status == "INSCRIPCION"
     TextButton(onClick = { vm.go(Dest.Home) }) { Text("Volver") }
     Text("Inscripciones", style = MaterialTheme.typography.headlineLarge)
     Spacer(Modifier.height(8.dp))
@@ -330,14 +331,14 @@ private fun Inscriptions(vm: TorneoViewModel, state: UiState) {
                 Avatar(p, state.baseUrl)
                 Spacer(Modifier.width(12.dp))
                 Text(p.artisticName, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (t.status == "INSCRIPCION") {
+                if (canEditInsc) {
                     TextButton(onClick = { vm.removeMc(p.id) }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
     }
-    if (t.status == "INSCRIPCION") {
+    if (canEditInsc) {
         Spacer(Modifier.height(8.dp))
         Button(onClick = { vm.openAddMc() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Agregar") }
     }

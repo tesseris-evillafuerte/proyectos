@@ -281,7 +281,7 @@ class AppService(
         val contactE164 = contact?.let { Phones.normalize(it) }
         return store.write {
             val t = tournaments.first { it.id == tournamentId }
-            if (t.status != TournamentStatus.INSCRIPCION) {
+            if (!inscriptionOpen(t)) {
                 throw ApiException(409, "La inscripción no está abierta.", "not_inscription")
             }
             val now = System.currentTimeMillis()
@@ -320,7 +320,7 @@ class AppService(
         requireOrganizerOwner(session, tournamentId)
         store.write {
             val t = tournaments.first { it.id == tournamentId }
-            if (t.status != TournamentStatus.INSCRIPCION) {
+            if (!inscriptionOpen(t)) {
                 throw ApiException(409, "Ya no se puede borrar inscritos.", "not_inscription")
             }
             participants.removeAll { it.id == participantId && it.tournamentId == tournamentId }
@@ -432,6 +432,12 @@ class AppService(
 
     private fun isFiltrosFirst(t: Tournament): Boolean =
         PhaseConfigs.resolve(t).firstOrNull { it.enabled }?.type == PhaseType.FILTROS
+
+    private fun inscriptionOpen(t: Tournament): Boolean {
+        if (t.status == TournamentStatus.BORRADOR || t.status == TournamentStatus.CERRADO) return false
+        if (isFiltrosFirst(t)) return !t.filtersLocked
+        return t.status == TournamentStatus.INSCRIPCION
+    }
 
     private fun MutableAppState.ensureFiltrosPhases(t: Tournament) {
         if (phases.any { it.tournamentId == t.id }) return

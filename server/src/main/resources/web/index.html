@@ -504,13 +504,14 @@
 
     function viewInscriptions() {
       const t = state.tournament;
+      const canEdit = filtrosFirst(t) ? !t.filtersLocked : t.status === "INSCRIPCION";
       const people = (state.participants || []).map((p, i) => `
-        <div class="card">${personRow(p, t.status === "INSCRIPCION" ? `<button class="danger" data-del="${p.id}">Eliminar</button>` : "", i + 1)}</div>`).join("") || "<p>Nadie inscrito todavía.</p>";
+        <div class="card">${personRow(p, canEdit ? `<button class="danger" data-del="${p.id}">Eliminar</button>` : "", i + 1)}</div>`).join("") || "<p>Nadie inscrito todavía.</p>";
       return `
         <button class="ghost" id="toHome">Volver</button>
         <h1>Inscripciones</h1>
         ${people}
-        ${t.status === "INSCRIPCION" ? `<button class="primary" id="irAgregar">Agregar</button>` : ""}`;
+        ${canEdit ? `<button class="primary" id="irAgregar">Agregar</button>` : ""}`;
     }
 
     function viewAddMc() {
