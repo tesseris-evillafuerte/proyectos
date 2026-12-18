@@ -659,21 +659,16 @@
 
     function viewEscoge() {
       const size = filterGroupSize();
-      const draft = state.filterGroups.concat(state.filterCurrent.length ? [state.filterCurrent] : []);
+      const forming = state.filterCurrent;
+      const draft = state.filterGroups.concat(forming.length ? [forming] : []);
       const ready = state.participants.length >= 2 && draft.flat().length === state.participants.length;
-      const cards = draft.map((g, i) => {
-        const rows = g.map(id => {
-          const p = state.participants.find(x => x.id === id);
-          return personRow(p, "", numOf(id));
-        }).join("");
-        return `<div class="card"><h2>Grupo ${i + 1}</h2>${rows}</div>`;
-      }).join("");
+      const formingCard = forming.length ? groupCard(forming, state.filterGroups.length + 1) : "";
       const remain = remainingNums();
       return `
         <button class="ghost" id="toPhase">Volver</button>
         <h1>Escoge por número</h1>
         <p>Grupos de ${size}. Elige el número; al sumarlo ves foto y nombre.</p>
-        ${cards}
+        ${formingCard}
         ${remain.length ? `<p>Quedan: ${remain.join(", ")}</p>` : ""}
         ${ready ? `<button class="gold" id="armarEscoge">Armar grupos</button>` : `
           <label>Número</label><input id="escogeNum" inputmode="numeric" value="${esc(state.filterNumber)}" />
@@ -688,7 +683,6 @@
       const autoLast = leftover.length === 1 && !forming.length;
       const draft = state.filterGroups.concat(autoLast ? [leftover.map(p => p.id)] : []);
       const ready = state.participants.length >= 2 && draft.flat().length === state.participants.length && !forming.length;
-      const sealed = state.filterGroups.map((g, i) => groupCard(g, i + 1)).join("");
       const formingCard = forming.length ? groupCard(forming, state.filterGroups.length + 1) : "";
       const lastShort = forming.length > 0 && leftover.length + forming.length <= size;
       let body = "";
@@ -710,14 +704,12 @@
             ${formingCard}
             ${lastShort || leftover.length === 0 ? `<button class="primary" id="cerrarReta">Cerrar grupo</button>` : ""}
           </div>
-          ${sealed}
           ${boxes}`;
       }
       return `
         <button class="ghost" id="toPhase">Volver</button>
         <h1>Reta o muere</h1>
         <p>Se llama un número. Ese MC abre el grupo; cada toque suma a alguien con foto y nombre.</p>
-        ${sealed}
         ${body}`;
     }
 

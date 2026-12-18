@@ -526,10 +526,10 @@ private fun EscogeNumero(vm: TorneoViewModel, state: UiState) {
     Text("Grupos de $size. Elige el número; al sumarlo ves foto y nombre.", color = Muted)
     Spacer(Modifier.height(8.dp))
     if (localError != null) Text(localError!!, color = MaterialTheme.colorScheme.error)
-    draft.forEachIndexed { i, g ->
+    if (current.isNotEmpty()) {
         CardBox {
-            Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
-            g.forEach { id ->
+            Text("Grupo ${groups.size + 1}", style = MaterialTheme.typography.titleLarge)
+            current.forEach { id ->
                 val p = people.firstOrNull { it.id == id } ?: return@forEach
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${numOf(id)}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
@@ -619,13 +619,6 @@ private fun RetaOMuere(vm: TorneoViewModel, state: UiState) {
         Spacer(Modifier.height(8.dp))
         if (localError != null) Text(localError!!, color = MaterialTheme.colorScheme.error)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            groups.forEachIndexed { i, g ->
-                CardBox {
-                    Text("Grupo ${i + 1}", style = MaterialTheme.typography.titleLarge)
-                    g.forEach { McRow(it) }
-                }
-                Spacer(Modifier.height(8.dp))
-            }
             if (ready) {
                 Button(onClick = { vm.formFiltros("RETA_O_MUERE", draft) }, colors = goldBtn(), modifier = Modifier.fillMaxWidth()) { Text("Armar grupos") }
             } else if (forming.isEmpty()) {
