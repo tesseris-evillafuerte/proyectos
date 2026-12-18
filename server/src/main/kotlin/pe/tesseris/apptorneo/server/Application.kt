@@ -50,12 +50,16 @@ fun Application.module(
         anyHost()
         allowHeader(HttpHeaders.Authorization)
         allowHeader(HttpHeaders.ContentType)
+        allowHeader(HttpHeaders.Accept)
+        allowHeader(HttpHeaders.CacheControl)
         allowMethod(HttpMethod.Get)
         allowMethod(HttpMethod.Post)
         allowMethod(HttpMethod.Patch)
         allowMethod(HttpMethod.Delete)
         allowMethod(HttpMethod.Options)
+        allowMethod(HttpMethod.Head)
         allowCredentials = false
+        maxAgeInSeconds = 86_400
     }
     install(WebSockets)
     install(CallLogging) { level = Level.INFO }

@@ -164,7 +164,19 @@ class TorneoViewModel(
         listen(id)
     }
 
-    fun openInscriptions() = _state.update { it.copy(dest = Dest.Inscriptions) }
+    fun openInscriptions() = run {
+        val id = _state.value.tournament!!.id
+        val ps = api.participants(id)
+        val br = runCatching { api.bracket(id) }.getOrNull()
+        _state.update {
+            it.copy(
+                participants = ps,
+                bracket = br,
+                tournament = br?.tournament ?: it.tournament,
+                dest = Dest.Inscriptions,
+            )
+        }
+    }
 
     fun openAddMc() = _state.update { it.copy(dest = Dest.AddMc) }
 
@@ -224,13 +236,29 @@ class TorneoViewModel(
         val id = _state.value.tournament!!.id
         val r = api.addParticipant(id, name, contact, photoBase64)
         val ps = api.participants(id)
-        _state.update { it.copy(participants = ps, dest = Dest.Inscriptions, notice = r.warning?.warning ?: if (photoBase64 != null) "Inscrito con foto." else "Inscrito.") }
+        val br = runCatching { api.bracket(id) }.getOrNull()
+        _state.update {
+            it.copy(
+                participants = ps,
+                bracket = br,
+                tournament = br?.tournament ?: it.tournament,
+                dest = Dest.Inscriptions,
+                notice = r.warning?.warning ?: if (photoBase64 != null) "Inscrito con foto." else "Inscrito.",
+            )
+        }
     }
 
     fun removeMc(pid: String) = run {
         val id = _state.value.tournament!!.id
         api.removeParticipant(id, pid)
-        _state.update { it.copy(participants = api.participants(id)) }
+        val br = runCatching { api.bracket(id) }.getOrNull()
+        _state.update {
+            it.copy(
+                participants = api.participants(id),
+                bracket = br,
+                tournament = br?.tournament ?: it.tournament,
+            )
+        }
     }
 
     fun closeInscription() = run {
@@ -345,6 +373,7 @@ class TorneoViewModel(
             tournamentId,
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text.contains("\"type\":\"hello\"")) return
                     val dest = _state.value.dest
                     when (dest) {
                         Dest.Judge -> refreshLive()

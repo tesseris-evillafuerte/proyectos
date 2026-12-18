@@ -104,7 +104,12 @@ fun AppScreen(vm: TorneoViewModel, state: UiState) {
         }
         state.error?.let { Banner(it, true) { vm.clearMessage() } }
         state.notice?.let { Banner(it, false) { vm.clearMessage() } }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(if (state.dest == Dest.Inscriptions) Modifier else Modifier.verticalScroll(rememberScrollState())),
+        ) {
             when (state.dest) {
                 Dest.Welcome -> Welcome(vm)
                 Dest.OrgLogin -> OrgLogin(vm, state)
@@ -320,27 +325,31 @@ private fun TournamentHome(vm: TorneoViewModel, state: UiState) {
 private fun Inscriptions(vm: TorneoViewModel, state: UiState) {
     val t = state.tournament ?: return
     val canEditInsc = if (t.startsWithFiltros()) !t.filtersLocked else t.status == "INSCRIPCION"
-    TextButton(onClick = { vm.go(Dest.Home) }) { Text("Volver") }
-    Text("Inscripciones", style = MaterialTheme.typography.headlineLarge)
-    Spacer(Modifier.height(8.dp))
-    if (state.participants.isEmpty()) Text("Nadie inscrito todavía.", color = Muted)
-    state.participants.forEachIndexed { i, p ->
-        CardBox {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("${i + 1}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
-                Avatar(p, state.baseUrl)
-                Spacer(Modifier.width(12.dp))
-                Text(p.artisticName, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (canEditInsc) {
-                    TextButton(onClick = { vm.removeMc(p.id) }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
-                }
-            }
+    Column(Modifier.fillMaxSize()) {
+        TextButton(onClick = { vm.go(Dest.Home) }) { Text("Volver") }
+        Text("Inscripciones", style = MaterialTheme.typography.headlineLarge)
+        if (canEditInsc) {
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { vm.openAddMc() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Agregar") }
         }
         Spacer(Modifier.height(8.dp))
-    }
-    if (canEditInsc) {
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = { vm.openAddMc() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Agregar") }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            if (state.participants.isEmpty()) Text("Nadie inscrito todavía.", color = Muted)
+            state.participants.forEachIndexed { i, p ->
+                CardBox {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${i + 1}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(28.dp))
+                        Avatar(p, state.baseUrl)
+                        Spacer(Modifier.width(12.dp))
+                        Text(p.artisticName, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        if (canEditInsc) {
+                            TextButton(onClick = { vm.removeMc(p.id) }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
     }
 }
 
@@ -419,6 +428,8 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
     Spacer(Modifier.height(12.dp))
     val groups = br.battles.filter { ph == null || it.phase.id == ph.id }
     val filtersLocked = br.tournament.filtersLocked
+    val groupedIds = groups.flatMap { b -> if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB) }.map { it.id }.toSet()
+    val leftover = state.participants.filter { it.id !in groupedIds }
     if (phaseType == "FILTROS" && !filtersLocked) {
         Text("Arma los grupos. Puedes cambiarlos e inscribir más MCs hasta cerrar filtros.", color = Muted)
         Spacer(Modifier.height(8.dp))
@@ -432,6 +443,19 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
         Spacer(Modifier.height(12.dp))
     } else if (groups.isEmpty()) {
         Text("Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.", color = Muted)
+    }
+    if (phaseType == "FILTROS" && leftover.isNotEmpty()) {
+        CardBox {
+            Text("Sin grupo", style = MaterialTheme.typography.titleLarge)
+            leftover.forEach { mc ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(mc, state.baseUrl)
+                    Spacer(Modifier.width(12.dp))
+                    Text(mc.artisticName, style = MaterialTheme.typography.titleLarge)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
     }
     groups.forEachIndexed { i, b ->
             val members = if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)

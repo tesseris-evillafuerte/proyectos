@@ -458,6 +458,36 @@ class FlowTest {
         val closed = assertFailsWith<ApiException> { svc.closeInscription(s, t.id) }
         assertEquals("not_inscription", closed.code)
     }
+
+    @Test
+    fun mcsNuevosEntranAlGrupoDeFiltros() {
+        val svc = service()
+        val otp = svc.requestOtp("999111222", "Eduardo")
+        val s = svc.session(svc.verifyOtp("999111222", otp.demoOtp).token)
+        val t = svc.createTournament(
+            s,
+            CreateTournamentIn(
+                "MCs tarde", "Lima", "2026-12-20",
+                ScoringMode.NUMERICO, 1, 1, PhaseType.FILTROS, 8,
+                filterGroupSize = 4,
+                filterAdvanceMode = FilterAdvanceMode.PUNTAJE,
+                filterPassCount = 1,
+            ),
+        )
+        svc.publish(s, t.id)
+        listOf("MC A", "MC B", "MC C", "MC D", "MC E", "MC F").forEach {
+            svc.addParticipant(s, t.id, ParticipantIn(it))
+        }
+        svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 1)
+        val extra1 = svc.addParticipant(s, t.id, ParticipantIn("MC Extra 1")).first
+        val extra2 = svc.addParticipant(s, t.id, ParticipantIn("MC Extra 2")).first
+        val br = svc.bracket(s, t.id)
+        val grouped = br.battles.filter { it.phase.type == PhaseType.FILTROS }.flatMap { it.mcs.map { mc -> mc.id } }
+        assertEquals(8, grouped.size)
+        assertTrue(extra1.id in grouped)
+        assertTrue(extra2.id in grouped)
+        assertEquals(2, br.battles.count { it.phase.type == PhaseType.FILTROS })
+    }
 }
 
 private fun fakeTournament(mode: ScoringMode, replicas: Int) = pe.tesseris.apptorneo.server.models.Tournament(

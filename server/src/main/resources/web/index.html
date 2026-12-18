@@ -19,7 +19,14 @@
     header.app {
       display: flex; justify-content: space-between; align-items: center;
       padding: 16px 20px; border-bottom: 1px solid var(--line);
+      position: sticky; top: 0; z-index: 4; background: var(--bg);
     }
+    .sticky-actions {
+      position: sticky; top: 57px; z-index: 3; background: var(--bg);
+      padding: 0 0 12px; margin: 0 0 8px;
+    }
+    .sticky-actions .primary,
+    .sticky-actions .gold { display: block; width: 100%; margin: 6px 0 0; }
     .brand { font-size: 18px; font-weight: 600; }
     main { max-width: 560px; margin: 0 auto; padding: 28px 20px; }
     .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 12px; }
@@ -207,10 +214,23 @@
       render();
     }
 
+    function apiUrl(path) {
+      return new URL(path, location.origin).href;
+    }
     async function api(path, opts = {}) {
-      const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+      const headers = { ...(opts.headers || {}) };
       if (state.token) headers.Authorization = "Bearer " + state.token;
-      const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+      const init = { method: opts.method || "GET", headers, credentials: "same-origin", mode: "cors" };
+      if (opts.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+        init.body = typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body);
+      }
+      let res;
+      try {
+        res = await fetch(apiUrl(path), init);
+      } catch {
+        throw new Error("No hay conexión con el servidor. Recarga la página.");
+      }
       if (res.status === 204) return null;
       const text = await res.text();
       let data = null;
@@ -250,27 +270,39 @@
       state.bracket = null;
       state.battle = null;
       state.token = state.orgToken;
-      if (state.ws) { state.ws.close(); state.ws = null; }
+      if (state.ws) { state.ws.onmessage = null; state.ws.close(); state.ws = null; }
+      state.wsTid = null;
     }
 
     function connectWs(tournamentId) {
       if (!state.token || !tournamentId) return;
-      if (state.ws) state.ws.close();
+      const live = state.ws && (state.ws.readyState === WebSocket.CONNECTING || state.ws.readyState === WebSocket.OPEN);
+      if (live && state.wsTid === tournamentId) return;
+      if (state.ws) { state.ws.onmessage = null; state.ws.close(); state.ws = null; }
+      state.wsTid = tournamentId;
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${location.host}/api/ws?token=${encodeURIComponent(state.token)}&tournamentId=${encodeURIComponent(tournamentId)}`);
-      ws.onmessage = async () => {
-        if ((state.view === "home" || state.view === "inscriptions") && state.tournament) {
-          state.tournament = await api("/api/tournaments/" + state.tournament.id);
-          state.participants = await api("/api/tournaments/" + state.tournament.id + "/participants");
-          render();
-        }
-        if (state.view === "phase" && state.tournament) await loadPhase(state.selectedPhaseId, false);
-        if (state.view === "battle" && state.battle) {
-          state.battle = await api("/api/battles/" + state.battle.battle.id);
-          render();
-        }
-        if (state.view === "judge") await loadJudgeLive(false);
-        if (state.view === "judgeGroups") await loadJudgeGroups(false);
+      ws.onmessage = async (ev) => {
+        let type = "";
+        try { type = JSON.parse(ev.data).type || ""; } catch { return; }
+        if (!type || type === "hello") return;
+        try {
+          if ((state.view === "home" || state.view === "inscriptions") && state.tournament) {
+            state.tournament = await api("/api/tournaments/" + state.tournament.id);
+            state.participants = await api("/api/tournaments/" + state.tournament.id + "/participants");
+            if (type === "bracket") {
+              try { state.bracket = await api("/api/tournaments/" + state.tournament.id + "/bracket"); } catch { /* keep */ }
+            }
+            render();
+          }
+          if (state.view === "phase" && state.tournament) await loadPhase(state.selectedPhaseId, true);
+          if (state.view === "battle" && state.battle) {
+            state.battle = await api("/api/battles/" + state.battle.battle.id);
+            render();
+          }
+          if (state.view === "judge") await loadJudgeLive(false);
+          if (state.view === "judgeGroups") await loadJudgeGroups(false);
+        } catch { /* keep UI */ }
       };
       state.ws = ws;
     }
@@ -508,10 +540,12 @@
       const people = (state.participants || []).map((p, i) => `
         <div class="card">${personRow(p, canEdit ? `<button class="danger" data-del="${p.id}">Eliminar</button>` : "", i + 1)}</div>`).join("") || "<p>Nadie inscrito todavía.</p>";
       return `
-        <button class="ghost" id="toHome">Volver</button>
-        <h1>Inscripciones</h1>
-        ${people}
-        ${canEdit ? `<button class="primary" id="irAgregar">Agregar</button>` : ""}`;
+        <div class="sticky-actions">
+          <button class="ghost" id="toHome">Volver</button>
+          <h1>Inscripciones</h1>
+          ${canEdit ? `<button class="primary" id="irAgregar">Agregar</button>` : ""}
+        </div>
+        ${people}`;
     }
 
     function viewAddMc() {
@@ -550,8 +584,17 @@
       }).join("");
       let body = "";
       if (phaseType === "FILTROS" && !filtersLocked) {
-        body += filterArmButtons();
+        body += `<div class="sticky-actions">${filterArmButtons()}`;
         if (groups.length) body += `<button class="gold" id="cerrarFiltros">Cerrar filtros</button>`;
+        body += `</div>`;
+      }
+      const groupedIds = new Set(groups.flatMap(b => {
+        const members = (b.mcs && b.mcs.length ? b.mcs : [b.mcA, b.mcB].filter(Boolean));
+        return members.map(m => m.id);
+      }));
+      const leftover = (state.participants || []).filter(p => !groupedIds.has(p.id));
+      if (phaseType === "FILTROS" && leftover.length) {
+        body += `<div class="card"><h2>Sin grupo</h2>${leftover.map((p, i) => personRow(p, "", (state.participants.findIndex(x => x.id === p.id) + 1) || (i + 1))).join("")}</div>`;
       }
       if (items) body += items;
       else if (phaseType !== "FILTROS" || filtersLocked) {
@@ -711,7 +754,18 @@
       on("irCrear", () => { state.view = "create"; render(); });
       on("irTorneos", async () => { try { await loadTournaments(); state.view = "tournaments"; render(); } catch (e) { state.error = e.message; render(); } });
       on("volverLista", async () => { await loadTournaments(); state.view = "tournaments"; render(); });
-      on("irInscripciones", () => { state.view = "inscriptions"; render(); });
+      on("irInscripciones", async () => {
+        try {
+          const id = state.tournament.id;
+          state.participants = await api("/api/tournaments/" + id + "/participants");
+          try {
+            state.bracket = await api("/api/tournaments/" + id + "/bracket");
+            state.tournament = state.bracket.tournament;
+          } catch { /* keep */ }
+          state.view = "inscriptions";
+          render();
+        } catch (e) { state.error = e.message; render(); }
+      });
       on("irAgregar", () => { pendingPhotoFile = null; state.view = "addMc"; render(); });
       on("toInscripciones", () => { state.view = "inscriptions"; render(); });
       on("toHome", () => { state.view = "home"; render(); });
@@ -854,7 +908,12 @@
           const r = await api(`/api/tournaments/${state.tournament.id}/participants`, { method: "POST", body: { artisticName: $("#mcName").value, contact: $("#mcPhone").value || null, photoBase64 } });
           if (r.warning) state.notice = r.warning.warning;
           pendingPhotoFile = null;
-          state.participants = await api(`/api/tournaments/${state.tournament.id}/participants`);
+          const id = state.tournament.id;
+          state.participants = await api(`/api/tournaments/${id}/participants`);
+          try {
+            state.bracket = await api(`/api/tournaments/${id}/bracket`);
+            state.tournament = state.bracket.tournament;
+          } catch { /* keep */ }
           state.view = "inscriptions";
           render();
         } catch (e) { state.error = e.message; render(); }

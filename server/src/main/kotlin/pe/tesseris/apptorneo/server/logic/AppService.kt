@@ -301,6 +301,8 @@ class AppService(
             )
             participants += p
             replaceTournament(t.copy(updatedAt = now))
+            placeMcInFilterGroups(t, pid, now)
+            hub.broadcast(tournamentId, "bracket", null)
             val warning = dup?.let {
                 DuplicateWarning(
                     "Ya hay un inscrito parecido: ${it.artisticName}. Revisa que no sea el mismo MC.",
@@ -323,8 +325,10 @@ class AppService(
             if (!inscriptionOpen(t)) {
                 throw ApiException(409, "Ya no se puede borrar inscritos.", "not_inscription")
             }
+            dropMcFromFilterGroups(t, participantId)
             participants.removeAll { it.id == participantId && it.tournamentId == tournamentId }
             photos.delete(participantId)
+            hub.broadcast(tournamentId, "bracket", null)
         }
     }
 
@@ -439,6 +443,63 @@ class AppService(
         return t.status == TournamentStatus.INSCRIPCION
     }
 
+    private fun MutableAppState.absorbUngroupedIntoFilters(t: Tournament, now: Long) {
+        if (t.filtersLocked || !isFiltrosFirst(t)) return
+        val phase = phases.filter { it.tournamentId == t.id }.minByOrNull { it.order } ?: return
+        if (phase.type != PhaseType.FILTROS) return
+        if (battles.none { it.phaseId == phase.id }) return
+        val grouped = battles.filter { it.phaseId == phase.id }.flatMap { it.memberIds() }.toSet()
+        participants.filter { it.tournamentId == t.id }.sortedBy { it.createdAt }
+            .filter { it.id !in grouped }
+            .forEach { placeMcInFilterGroups(t, it.id, now) }
+    }
+
+    private fun MutableAppState.placeMcInFilterGroups(t: Tournament, mcId: String, now: Long) {
+        if (t.filtersLocked || !isFiltrosFirst(t)) return
+        val phase = phases.filter { it.tournamentId == t.id }.minByOrNull { it.order } ?: return
+        if (phase.type != PhaseType.FILTROS) return
+        val groups = battles.filter { it.phaseId == phase.id }.sortedBy { it.slot }
+        if (groups.isEmpty()) return
+        if (groups.any { mcId in it.memberIds() }) return
+        val size = phase.groupSize.coerceAtLeast(2)
+        val open = groups.lastOrNull { it.status != BattleStatus.ABIERTA && it.memberIds().size < size }
+        if (open != null) {
+            setFilterGroupMembers(open, open.memberIds() + mcId, now)
+            return
+        }
+        val slot = (groups.maxOfOrNull { it.slot } ?: -1) + 1
+        val created = BracketEngine.groupsOfChunks(t.id, phase, listOf(listOf(mcId)), now)
+        battles += created.map { it.copy(slot = slot) }
+    }
+
+    private fun MutableAppState.dropMcFromFilterGroups(t: Tournament, mcId: String) {
+        if (t.filtersLocked || !isFiltrosFirst(t)) return
+        val phase = phases.filter { it.tournamentId == t.id }.minByOrNull { it.order } ?: return
+        if (phase.type != PhaseType.FILTROS) return
+        val now = System.currentTimeMillis()
+        battles.filter { it.phaseId == phase.id && mcId in it.memberIds() }.forEach { b ->
+            val ids = b.memberIds() - mcId
+            if (ids.isEmpty()) battles.removeAll { it.id == b.id }
+            else setFilterGroupMembers(b, ids, now)
+        }
+    }
+
+    private fun MutableAppState.setFilterGroupMembers(b: Battle, ids: List<String>, now: Long) {
+        val bye = ids.size == 1
+        replaceBattle(
+            b.copy(
+                mcAId = ids.getOrNull(0),
+                mcBId = ids.getOrNull(1),
+                mcIds = ids,
+                passedIds = if (bye) ids else emptyList(),
+                status = if (bye) BattleStatus.CERRADA else BattleStatus.PENDIENTE,
+                winnerId = if (bye) ids.firstOrNull() else null,
+                decisionType = if (bye) DecisionType.WALKOVER else null,
+                closedAt = if (bye) now else null,
+            ),
+        )
+    }
+
     private fun MutableAppState.ensureFiltrosPhases(t: Tournament) {
         if (phases.any { it.tournamentId == t.id }) return
         if (!isFiltrosFirst(t)) return
@@ -505,7 +566,11 @@ class AppService(
 
     fun bracket(session: Session, tournamentId: String): BracketView {
         val t = visibleTournament(session, tournamentId)
-        store.write { ensureFiltrosPhases(tournaments.first { it.id == tournamentId }) }
+        store.write {
+            val cur = tournaments.first { it.id == tournamentId }
+            ensureFiltrosPhases(cur)
+            absorbUngroupedIntoFilters(cur, System.currentTimeMillis())
+        }
         return store.read {
             val ph = phases.filter { it.tournamentId == tournamentId }.sortedBy { it.order }
             val ps = participants.filter { it.tournamentId == tournamentId }

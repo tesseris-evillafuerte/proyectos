@@ -4,6 +4,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.http.content.staticResources
 import io.ktor.server.request.header
@@ -40,14 +41,12 @@ import pe.tesseris.apptorneo.server.models.VerifyOtpIn
 fun Application.api(service: AppService) {
     routing {
         get("/") {
-            val html = javaClass.classLoader.getResource("web/index.html")?.readText()
-                ?: error("Falta web/index.html")
-            call.response.headers.append(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
-            call.respondText(html, ContentType.Text.Html)
+            serveIndex(call)
         }
         head("/") { call.respond(HttpStatusCode.OK) }
-        staticResources("/web", "web")
+        get("/web/index.html") { serveIndex(call) }
         head("/web/index.html") { call.respond(HttpStatusCode.OK) }
+        staticResources("/web", "web")
         get("/health") {
             call.respond(pe.tesseris.apptorneo.server.models.OkOut(true, "torneo-freestyle"))
         }
@@ -210,6 +209,15 @@ fun Application.api(service: AppService) {
             }
         }
     }
+}
+
+private suspend fun serveIndex(call: ApplicationCall) {
+    val html = (Thread.currentThread().contextClassLoader ?: AppService::class.java.classLoader)
+        .getResource("web/index.html")?.readText()
+        ?: AppService::class.java.classLoader.getResource("web/index.html")?.readText()
+        ?: error("Falta web/index.html")
+    call.response.headers.append(HttpHeaders.CacheControl, "no-store, no-cache, must-revalidate")
+    call.respondText(html, ContentType.Text.Html)
 }
 
 private fun io.ktor.server.application.ApplicationCall.bearer(): String? {
