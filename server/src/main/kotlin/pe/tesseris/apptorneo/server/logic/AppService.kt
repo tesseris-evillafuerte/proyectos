@@ -376,7 +376,7 @@ class AppService(
                 throw ApiException(400, "Esto solo arma grupos de filtros.", "not_filtros")
             }
             val existing = battles.filter { it.phaseId == phase.id }
-            if (existing.any { it.status == BattleStatus.ABIERTA || it.status == BattleStatus.CERRADA }) {
+            if (filterGroupsLocked(existing)) {
                 throw ApiException(409, "Ya hay grupos de filtros en juego.", "groups_live")
             }
             val players = participants.filter { it.tournamentId == tournamentId }.sortedBy { it.createdAt }
@@ -400,6 +400,12 @@ class AppService(
         }
         return bracket(session, tournamentId)
     }
+
+    private fun filterGroupsLocked(existing: List<Battle>): Boolean =
+        existing.any {
+            it.status == BattleStatus.ABIERTA ||
+                (it.status == BattleStatus.CERRADA && it.decisionType != DecisionType.WALKOVER)
+        }
 
     private fun validateManualGroups(playerIds: List<String>, groups: List<List<String>>, size: Int) {
         if (groups.isEmpty()) throw ApiException(400, "Arma al menos un grupo.", "no_groups")

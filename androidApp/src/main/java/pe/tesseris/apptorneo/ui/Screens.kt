@@ -416,16 +416,29 @@ private fun PhaseGroups(vm: TorneoViewModel, state: UiState) {
     if (ph != null) Text(sizeLine(ph.type, ph.groupSize, ph.advanceCount, ph.selectionType), color = Muted)
     Spacer(Modifier.height(12.dp))
     val groups = br.battles.filter { ph == null || it.phase.id == ph.id }
-    if (groups.isEmpty() && phaseType == "FILTROS") {
+    val groupKey = groups.joinToString { it.battle.id }
+    var rearming by remember(groupKey) { mutableStateOf(false) }
+    val canRearm = phaseType == "FILTROS" && groups.isNotEmpty() && groups.none {
+        it.battle.status == "ABIERTA" || (it.battle.status == "CERRADA" && it.battle.decisionType != "WALKOVER")
+    }
+    val showArm = phaseType == "FILTROS" && (groups.isEmpty() || rearming)
+    if (showArm) {
         Text("Arma los grupos.", color = Muted)
         Spacer(Modifier.height(8.dp))
         Button(onClick = { vm.formFiltros("CHOCOLATEAR") }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Chocolatear") }
         Button(onClick = { vm.openEscogeNumero() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Escoge por número") }
         Button(onClick = { vm.openRetaOMuere() }, colors = pinkBtn(), modifier = Modifier.fillMaxWidth()) { Text("Reta o muere") }
+        if (rearming) {
+            TextButton(onClick = { rearming = false }) { Text("Cancelar") }
+        }
     } else if (groups.isEmpty()) {
         Text("Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.", color = Muted)
     }
-    groups.forEachIndexed { i, b ->
+    if (canRearm && !rearming) {
+        OutlinedButton(onClick = { rearming = true }, modifier = Modifier.fillMaxWidth()) { Text("Volver a armar") }
+        Spacer(Modifier.height(8.dp))
+    }
+    if (!showArm) groups.forEachIndexed { i, b ->
             val members = if (b.mcs.isNotEmpty()) b.mcs else listOfNotNull(b.mcA, b.mcB)
             CardBox {
                 Text(unitTitle(phaseType, i + 1), style = MaterialTheme.typography.titleLarge)

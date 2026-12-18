@@ -343,6 +343,10 @@ class FlowTest {
         assertEquals(3, groups.size)
         assertEquals(listOf(3, 3, 1), groups.map { it.mcs.size })
         assertEquals("WALKOVER", groups.last().battle.decisionType?.name)
+        val again = svc.formFilterGroups(s, t.id, FormFilterGroupsIn("CHOCOLATEAR"), seed = 9)
+        val againGroups = again.battles.filter { it.isFilterGroup }
+        assertEquals(3, againGroups.size)
+        assertTrue(againGroups.map { it.battle.id } != groups.map { it.battle.id })
     }
 
     @Test

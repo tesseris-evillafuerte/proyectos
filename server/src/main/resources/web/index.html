@@ -116,6 +116,7 @@
       filterNumber: "",
       retaCallerId: null,
       retaChecked: [],
+      rearmFiltros: false,
     };
 
     function esc(s) {
@@ -178,6 +179,21 @@
       state.retaCallerId = null;
       state.retaChecked = [];
     }
+    function canRearmFiltros(groups, phaseType) {
+      if (phaseType !== "FILTROS" || !groups.length) return false;
+      return !groups.some(b => {
+        const st = b.battle?.status;
+        return st === "ABIERTA" || (st === "CERRADA" && b.battle?.decisionType !== "WALKOVER");
+      });
+    }
+    function filterArmButtons() {
+      return `
+        <p>Arma los grupos.</p>
+        <button class="choice" id="chocolatear" type="button">Chocolatear</button>
+        <button class="choice" id="irEscoge" type="button">Escoge por número</button>
+        <button class="choice" id="irReta" type="button">Reta o muere</button>
+        ${state.rearmFiltros ? `<button class="ghost" id="cancelarArmar">Cancelar</button>` : ""}`;
+    }
     function numOf(id) {
       return state.participants.findIndex(p => p.id === id) + 1;
     }
@@ -192,6 +208,7 @@
       state.bracket = await api(`/api/tournaments/${state.tournament.id}/filter-groups`, { method: "POST", body: { mode, groups: groups || [] } });
       state.tournament = state.bracket.tournament;
       resetFilterDraft();
+      state.rearmFiltros = false;
       state.view = "phase";
       render();
     }
@@ -534,23 +551,20 @@
           : `<button class="ghost" data-battle="${b.battle.id}">Ver</button>`;
         return `<div class="card"><h2>${esc(unitTitle(phaseType, i + 1))}</h2>${rows}<div class="card-foot">${action}</div></div>`;
       }).join("");
-      let empty = "";
-      if (!items) {
-        if (phaseType === "FILTROS") {
-          empty = `
-            <p>Arma los grupos.</p>
-            <button class="choice" id="chocolatear" type="button">Chocolatear</button>
-            <button class="choice" id="irEscoge" type="button">Escoge por número</button>
-            <button class="choice" id="irReta" type="button">Reta o muere</button>`;
-        } else {
-          empty = `<p>Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.</p>`;
-        }
+      const canRearm = canRearmFiltros(groups, phaseType);
+      const showArm = phaseType === "FILTROS" && (!items || state.rearmFiltros);
+      let body = "";
+      if (canRearm && !state.rearmFiltros) {
+        body += `<button class="ghost" id="volverArmar">Volver a armar</button>`;
       }
+      if (showArm) body += filterArmButtons();
+      else if (items) body += items;
+      else body += `<p>Todavía no hay ${unitPlural(phaseType)}. Cierra la inscripción o termina la fase anterior.</p>`;
       return `
         <button class="ghost" id="toHome">Volver</button>
         <h1>${esc(phaseLabel(phaseType))}</h1>
         <p>${esc(sizeLine(phaseType, ph?.groupSize || 2, ph?.advanceCount || 1, ph?.selectionType))}</p>
-        ${items || empty}`;
+        ${body}`;
     }
 
     function viewEscoge() {
@@ -703,8 +717,10 @@
       on("irInscripciones", () => { state.view = "inscriptions"; render(); });
       on("irAgregar", () => { pendingPhotoFile = null; state.view = "addMc"; render(); });
       on("toInscripciones", () => { state.view = "inscriptions"; render(); });
-      on("toHome", () => { state.view = "home"; render(); });
+      on("toHome", () => { state.rearmFiltros = false; state.view = "home"; render(); });
       on("toPhase", () => { state.view = "phase"; render(); });
+      on("volverArmar", () => { state.rearmFiltros = true; render(); });
+      on("cancelarArmar", () => { state.rearmFiltros = false; render(); });
       on("chocolatear", async () => { try { await postFilterGroups("CHOCOLATEAR", []); } catch (e) { state.error = e.message; render(); } });
       on("irEscoge", () => { resetFilterDraft(); state.view = "escoge"; render(); });
       on("irReta", () => { resetFilterDraft(); state.view = "reta"; render(); });
