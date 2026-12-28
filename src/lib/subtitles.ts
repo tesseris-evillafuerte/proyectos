@@ -1,0 +1,93 @@
+export type Word = { text: string; start: number; end: number };
+export type Cue = { id?: string; start: number; end: number; text: string };
+
+const MAX_CHARS = 42;
+const MAX_DUR = 5.2;
+const MIN_DUR = 0.8;
+
+export function groupWords(words: Word[]): Cue[] {
+  const cues: Cue[] = [];
+  let current: Word[] = [];
+
+  const flush = () => {
+    if (current.length === 0) return;
+    const text = current.map((w) => w.text).join(" ").replace(/\s+/g, " ").trim();
+    if (!text) {
+      current = [];
+      return;
+    }
+    const start = current[0].start;
+    let end = current[current.length - 1].end;
+    if (end - start < MIN_DUR) end = start + MIN_DUR;
+    cues.push({ start, end, text });
+    current = [];
+  };
+
+  for (const word of words) {
+    if (!word.text.trim()) continue;
+    if (current.length === 0) {
+      current.push(word);
+      continue;
+    }
+    const nextText = [...current, word].map((w) => w.text).join(" ");
+    const duration = word.end - current[0].start;
+    const gap = word.start - current[current.length - 1].end;
+    const endsSentence = /[.!?…]$/.test(current[current.length - 1].text);
+    if (nextText.length > MAX_CHARS || duration > MAX_DUR || gap > 0.7 || endsSentence) {
+      flush();
+    }
+    current.push(word);
+  }
+  flush();
+  return cues;
+}
+
+export function cuesFromPlainText(text: string, duration: number): Cue[] {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const parts = clean.split(/(?<=[.!?…])\s+/).filter(Boolean);
+  const total = Math.max(duration, parts.length * MIN_DUR);
+  const slice = total / parts.length;
+  return parts.map((part, i) => ({
+    start: i * slice,
+    end: Math.min(total, (i + 1) * slice),
+    text: part.slice(0, 280),
+  }));
+}
+
+function stamp(seconds: number, comma: boolean): string {
+  const clamped = Math.max(0, seconds);
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  const s = Math.floor(clamped % 60);
+  const ms = Math.round((clamped - Math.floor(clamped)) * 1000);
+  const sep = comma ? "," : ".";
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}${sep}${String(ms).padStart(3, "0")}`;
+}
+
+export function toSrt(cues: Cue[], shift = 0): string {
+  return cues
+    .map((cue, i) => {
+      const start = Math.max(0, cue.start - shift);
+      const end = Math.max(start + 0.04, cue.end - shift);
+      return `${i + 1}\n${stamp(start, true)} --> ${stamp(end, true)}\n${cue.text.trim()}\n`;
+    })
+    .join("\n");
+}
+
+export function cuesForRange(cues: Cue[], start: number, end: number): Cue[] {
+  return cues
+    .filter((cue) => cue.end > start && cue.start < end)
+    .map((cue) => ({
+      ...cue,
+      start: Math.max(cue.start, start),
+      end: Math.min(cue.end, end),
+    }));
+}
+
+export function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "00:00.0";
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, "0")}:${s.toFixed(1).padStart(4, "0")}`;
+}
