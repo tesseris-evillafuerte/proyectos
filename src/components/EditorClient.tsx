@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
+  CANVAS_PRESETS,
   DEFAULT_EDITOR_SETTINGS,
   SUBTITLE_FONTS,
   fitVideoBox,
   fontById,
   parseEditorSettings,
+  type CanvasPresetId,
   type EditorSettings,
 } from "../lib/editor-settings";
 
@@ -83,6 +85,8 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const [sourceSize, setSourceSize] = useState({ width: 1280, height: 720 });
   const [overlayStamp, setOverlayStamp] = useState(0);
   const [stageHeight, setStageHeight] = useState(360);
+  const [customWidth, setCustomWidth] = useState(1280);
+  const [customHeight, setCustomHeight] = useState(720);
 
   async function load() {
     const response = await fetch(`/api/projects/${projectId}`);
@@ -94,6 +98,8 @@ export function EditorClient({ projectId }: { projectId: string }) {
     const loaded = parseEditorSettings(data.project?.editorSettings);
     settingsRef.current = loaded;
     setSettings(loaded);
+    setCustomWidth(loaded.canvasWidth || data.project?.width || 1280);
+    setCustomHeight(loaded.canvasHeight || data.project?.height || 720);
     if (data.project?.width && data.project?.height) {
       setSourceSize({ width: data.project.width, height: data.project.height });
     }
@@ -172,6 +178,38 @@ export function EditorClient({ projectId }: { projectId: string }) {
       videoW: settingsRef.current.videoW > 0 ? settingsRef.current.videoW : videoBox.w,
       videoH: settingsRef.current.videoH > 0 ? settingsRef.current.videoH : videoBox.h,
     });
+  }
+
+  async function applyCanvas(width: number, height: number, preset: CanvasPresetId) {
+    const nextWidth = Math.round(clamp(width, 240, 1920));
+    const nextHeight = Math.round(clamp(height, 240, 1920));
+    const fitted = fitVideoBox(
+      sourceSize.width * settingsRef.current.cropW,
+      sourceSize.height * settingsRef.current.cropH,
+      nextWidth,
+      nextHeight,
+    );
+    const next = parseEditorSettings({
+      ...currentSettings(),
+      canvasWidth: nextWidth,
+      canvasHeight: nextHeight,
+      canvasPreset: preset,
+      videoX: fitted.videoX,
+      videoY: fitted.videoY,
+      videoW: fitted.videoW,
+      videoH: fitted.videoH,
+      subtitleX: 0.08,
+      subtitleY: 0.7,
+      subtitleW: 0.84,
+      subtitleH: 0.24,
+      subtitleSize: fontFromBox(0.24, nextHeight),
+    });
+    settingsRef.current = next;
+    setSettings(next);
+    setCustomWidth(nextWidth);
+    setCustomHeight(nextHeight);
+    setSaved("");
+    await saveLayout(next);
   }
 
   async function saveLayout(next = currentSettings()) {
@@ -592,7 +630,61 @@ export function EditorClient({ projectId }: { projectId: string }) {
 
           <div className="card" style={{ marginTop: 16, boxShadow: "none" }}>
             <h2>Lienzo</h2>
-            <p className="note">El lienzo se queda del mismo tamaño. Incrusta una imagen o un video y muévelo arrastrándolo.</p>
+            <p className="note">Elige la proporción del lienzo. Después, el video y los subtítulos se siguen ajustando arrastrando. Arrastrar el video no cambia el lienzo.</p>
+            <label className="field">
+              Tamaño del lienzo
+              <select
+                value={settings.canvasPreset}
+                onChange={(e) => {
+                  const preset = e.target.value as CanvasPresetId;
+                  if (preset === "custom") {
+                    const next = parseEditorSettings({ ...currentSettings(), canvasPreset: "custom" });
+                    settingsRef.current = next;
+                    setSettings(next);
+                    setCustomWidth(canvasWidth);
+                    setCustomHeight(canvasHeight);
+                    return;
+                  }
+                  const chosen = CANVAS_PRESETS.find((item) => item.id === preset);
+                  if (chosen) void applyCanvas(chosen.width, chosen.height, chosen.id);
+                }}
+              >
+                {CANVAS_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>{preset.label}</option>
+                ))}
+                <option value="custom">Personalizado</option>
+              </select>
+            </label>
+            {settings.canvasPreset === "custom" ? (
+              <div className="row">
+                <label className="field" style={{ flex: 1 }}>
+                  Ancho
+                  <input
+                    type="number"
+                    min={240}
+                    max={1920}
+                    value={customWidth}
+                    onChange={(e) => setCustomWidth(Number(e.target.value))}
+                  />
+                </label>
+                <label className="field" style={{ flex: 1 }}>
+                  Alto
+                  <input
+                    type="number"
+                    min={240}
+                    max={1920}
+                    value={customHeight}
+                    onChange={(e) => setCustomHeight(Number(e.target.value))}
+                  />
+                </label>
+                <button
+                  className="btn secondary"
+                  onClick={() => void applyCanvas(customWidth, customHeight, "custom")}
+                >
+                  Aplicar
+                </button>
+              </div>
+            ) : null}
             <label className="field">
               Incrustar imagen o video
               <input

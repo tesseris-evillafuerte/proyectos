@@ -8,9 +8,29 @@ export const SUBTITLE_FONTS = [
 
 export type SubtitleFontId = (typeof SUBTITLE_FONTS)[number]["id"];
 
+export const CANVAS_PRESETS = [
+  { id: "1:1", label: "1:1", width: 1080, height: 1080 },
+  { id: "3:2", label: "3:2", width: 1080, height: 720 },
+  { id: "2:3", label: "2:3", width: 720, height: 1080 },
+  { id: "4:3", label: "4:3", width: 1440, height: 1080 },
+  { id: "3:4", label: "3:4", width: 1080, height: 1440 },
+  { id: "16:9", label: "16:9", width: 1920, height: 1080 },
+  { id: "9:16", label: "9:16", width: 1080, height: 1920 },
+] as const;
+
+export type CanvasPresetId = (typeof CANVAS_PRESETS)[number]["id"] | "custom";
+
+export function presetForCanvas(width: number, height: number): CanvasPresetId {
+  if (width < 2 || height < 2) return "16:9";
+  const ratio = width / height;
+  const match = CANVAS_PRESETS.find((preset) => Math.abs(preset.width / preset.height - ratio) < 0.02);
+  return match?.id ?? "custom";
+}
+
 export type EditorSettings = {
   canvasWidth: number;
   canvasHeight: number;
+  canvasPreset: CanvasPresetId;
   cropX: number;
   cropY: number;
   cropW: number;
@@ -34,6 +54,7 @@ export type EditorSettings = {
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   canvasWidth: 0,
   canvasHeight: 0,
+  canvasPreset: "16:9",
   cropX: 0,
   cropY: 0,
   cropW: 1,
@@ -57,6 +78,12 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
 function clamp(value: number, min: number, max: number) {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
+}
+
+function parseCanvasPreset(raw: unknown, width: number, height: number): CanvasPresetId {
+  if (raw === "custom") return "custom";
+  if (CANVAS_PRESETS.some((preset) => preset.id === raw)) return raw as CanvasPresetId;
+  return presetForCanvas(width, height);
 }
 
 export function fontById(id: string) {
@@ -102,6 +129,7 @@ export function parseEditorSettings(raw: unknown): EditorSettings {
   return {
     canvasWidth: Math.round(clamp(Number(data.canvasWidth ?? 0), 0, 1920)),
     canvasHeight: Math.round(clamp(Number(data.canvasHeight ?? 0), 0, 1920)),
+    canvasPreset: parseCanvasPreset(data.canvasPreset, Number(data.canvasWidth ?? 0), Number(data.canvasHeight ?? 0)),
     cropX: clamp(Number(data.cropX ?? 0), 0, 1 - cropW),
     cropY: clamp(Number(data.cropY ?? 0), 0, 1 - cropH),
     cropW,
