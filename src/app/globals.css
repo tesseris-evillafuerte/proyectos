@@ -83,7 +83,13 @@ button { cursor: pointer; }
   background: #000;
   max-height: 62vh;
 }
-.stage-video { position: absolute; overflow: hidden; }
+.stage-video {
+  position: absolute;
+  overflow: hidden;
+  outline: 1px solid rgba(240, 163, 94, 0.85);
+  cursor: move;
+  touch-action: none;
+}
 .stage-video video {
   position: absolute;
   max-width: none;
@@ -100,19 +106,53 @@ button { cursor: pointer; }
   max-width: none;
   border-radius: 6px;
   box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+  cursor: move;
+  touch-action: none;
 }
 .stage-caption {
   position: absolute;
-  left: 6%;
-  right: 6%;
-  bottom: 7%;
-  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 18px;
   text-align: center;
   color: #fff;
-  line-height: 1.25;
+  line-height: 1.15;
   text-shadow: 0 1px 2px #000, 0 0 8px #000;
-  pointer-events: none;
+  border: 1px dashed rgba(255,255,255,0.7);
+  background: rgba(0,0,0,0.18);
+  cursor: move;
+  touch-action: none;
+  overflow: hidden;
+  z-index: 5;
 }
+.stage-caption .caption-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  width: 100%;
+}
+.status-line { min-height: 1.3em; margin: 0 0 10px; }
+.handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: #f0a35e;
+  border: 1px solid #1b140c;
+  border-radius: 3px;
+  z-index: 3;
+  touch-action: none;
+}
+.handle-n { top: 2px; left: calc(50% - 7px); cursor: ns-resize; }
+.handle-s { bottom: 2px; left: calc(50% - 7px); cursor: ns-resize; }
+.handle-e { right: 2px; top: calc(50% - 7px); cursor: ew-resize; }
+.handle-w { left: 2px; top: calc(50% - 7px); cursor: ew-resize; }
+.handle-ne { top: 2px; right: 2px; cursor: nesw-resize; }
+.handle-nw { top: 2px; left: 2px; cursor: nwse-resize; }
+.handle-se { bottom: 2px; right: 2px; cursor: nwse-resize; }
+.handle-sw { bottom: 2px; left: 2px; cursor: nesw-resize; }
+.overlay-handle { z-index: 4; }
 video { width: 100%; background: black; border-radius: 14px; max-height: 62vh; }
 .timeline { margin-top: 12px; }
 .timeline input[type="range"] { width: 100%; }

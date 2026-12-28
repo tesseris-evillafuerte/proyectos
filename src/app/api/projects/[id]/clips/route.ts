@@ -3,14 +3,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { requireIdentity } from "../../../../../lib/auth";
 import { sql } from "../../../../../lib/db";
-import { parseEditorSettings } from "../../../../../lib/editor-settings";
+import { fontById, parseEditorSettings } from "../../../../../lib/editor-settings";
 import { cutClip, probeMedia } from "../../../../../lib/ffmpeg";
 import { errorJson, json } from "../../../../../lib/http";
 import { newId } from "../../../../../lib/ids";
 import { MAX_CLIP_SEC } from "../../../../../lib/limits";
 import { readMediaObject, replaceMediaBytes } from "../../../../../lib/media-store";
 import { getOwnedProject, listClips, listCues, publicClip } from "../../../../../lib/projects";
-import { cuesForRange, toSrt } from "../../../../../lib/subtitles";
+import { cuesForRange, toAss } from "../../../../../lib/subtitles";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,7 +60,7 @@ export async function POST(request: Request, ctx: Ctx) {
   const dir = await mkdtemp(path.join(tmpdir(), "ve-clip-"));
   const inputPath = path.join(dir, "source.bin");
   const outputPath = path.join(dir, "clip.mp4");
-  const srtPath = path.join(dir, "clip.srt");
+  const assPath = path.join(dir, "clip.ass");
   const overlayPath = path.join(dir, "overlay.bin");
   try {
     const source = await readMediaObject(project.source_object_id, identity.sub);
@@ -88,8 +88,28 @@ export async function POST(request: Request, ctx: Ctx) {
         clippedEnd,
       );
       if (ranged.length > 0) {
-        await writeFile(srtPath, toSrt(ranged, start), "utf8");
-        subtitlePath = srtPath;
+        const canvasWidth = settings.canvasWidth || sourceWidth;
+        const canvasHeight = settings.canvasHeight || sourceHeight;
+        const font = fontById(settings.subtitleFont);
+        await writeFile(
+          assPath,
+          toAss(
+            ranged,
+            {
+              canvasWidth,
+              canvasHeight,
+              fontName: font.family,
+              fontSize: settings.subtitleSize,
+              x: settings.subtitleX,
+              y: settings.subtitleY,
+              w: settings.subtitleW,
+              h: settings.subtitleH,
+            },
+            start,
+          ),
+          "utf8",
+        );
+        subtitlePath = assPath;
       }
     }
     await cutClip({

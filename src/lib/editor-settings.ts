@@ -15,8 +15,16 @@ export type EditorSettings = {
   cropY: number;
   cropW: number;
   cropH: number;
+  videoX: number;
+  videoY: number;
+  videoW: number;
+  videoH: number;
   subtitleFont: SubtitleFontId;
   subtitleSize: number;
+  subtitleX: number;
+  subtitleY: number;
+  subtitleW: number;
+  subtitleH: number;
   overlayX: number;
   overlayY: number;
   overlayW: number;
@@ -30,8 +38,16 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   cropY: 0,
   cropW: 1,
   cropH: 1,
+  videoX: 0,
+  videoY: 0,
+  videoW: 0,
+  videoH: 0,
   subtitleFont: "dejavu-sans",
   subtitleSize: 28,
+  subtitleX: 0.08,
+  subtitleY: 0.74,
+  subtitleW: 0.84,
+  subtitleH: 0.24,
   overlayX: 0.04,
   overlayY: 0.04,
   overlayW: 0.22,
@@ -45,6 +61,22 @@ function clamp(value: number, min: number, max: number) {
 
 export function fontById(id: string) {
   return SUBTITLE_FONTS.find((font) => font.id === id) ?? SUBTITLE_FONTS[0];
+}
+
+export function fitVideoBox(srcW: number, srcH: number, canvasW: number, canvasH: number) {
+  const safeSrcW = Math.max(1, srcW);
+  const safeSrcH = Math.max(1, srcH);
+  const safeCanvasW = Math.max(1, canvasW);
+  const safeCanvasH = Math.max(1, canvasH);
+  const scale = Math.min(safeCanvasW / safeSrcW, safeCanvasH / safeSrcH);
+  const videoW = (safeSrcW * scale) / safeCanvasW;
+  const videoH = (safeSrcH * scale) / safeCanvasH;
+  return {
+    videoX: (1 - videoW) / 2,
+    videoY: (1 - videoH) / 2,
+    videoW,
+    videoH,
+  };
 }
 
 export function parseEditorSettings(raw: unknown): EditorSettings {
@@ -62,6 +94,11 @@ export function parseEditorSettings(raw: unknown): EditorSettings {
   const cropH = clamp(Number(data.cropH ?? 1), 0.1, 1);
   const font = fontById(String(data.subtitleFont ?? "dejavu-sans")).id;
   const background = String(data.background ?? "#10141c");
+  const videoW = Number(data.videoW ?? 0);
+  const videoH = Number(data.videoH ?? 0);
+  const hasVideoBox = videoW > 0 && videoH > 0;
+  const subtitleW = clamp(Number(data.subtitleW ?? 0.84), 0.18, 1);
+  const subtitleH = clamp(Number(data.subtitleH ?? 0.24), 0.1, 0.45);
   return {
     canvasWidth: Math.round(clamp(Number(data.canvasWidth ?? 0), 0, 1920)),
     canvasHeight: Math.round(clamp(Number(data.canvasHeight ?? 0), 0, 1920)),
@@ -69,8 +106,16 @@ export function parseEditorSettings(raw: unknown): EditorSettings {
     cropY: clamp(Number(data.cropY ?? 0), 0, 1 - cropH),
     cropW,
     cropH,
+    videoX: hasVideoBox ? clamp(Number(data.videoX ?? 0), 0, 0.95) : 0,
+    videoY: hasVideoBox ? clamp(Number(data.videoY ?? 0), 0, 0.95) : 0,
+    videoW: hasVideoBox ? clamp(videoW, 0.12, 1) : 0,
+    videoH: hasVideoBox ? clamp(videoH, 0.12, 1) : 0,
     subtitleFont: font,
-    subtitleSize: Math.round(clamp(Number(data.subtitleSize ?? 28), 14, 72)),
+    subtitleSize: Math.round(clamp(Number(data.subtitleSize ?? 28), 14, 120)),
+    subtitleX: clamp(Number(data.subtitleX ?? 0.08), 0, 1 - subtitleW),
+    subtitleY: clamp(Number(data.subtitleY ?? 0.74), 0, 1 - subtitleH),
+    subtitleW,
+    subtitleH,
     overlayX: clamp(Number(data.overlayX ?? 0.04), 0, 0.95),
     overlayY: clamp(Number(data.overlayY ?? 0.04), 0, 0.95),
     overlayW: clamp(Number(data.overlayW ?? 0.22), 0.08, 0.8),

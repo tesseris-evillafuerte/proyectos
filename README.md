@@ -7,7 +7,7 @@ Editor personal para subir un video corto, transcribir el habla, corregir subtí
 1. Abre la app. Si es privada, entra con tu sesión de Grok Build.
 2. Sube un MP4, WebM o MOV de hasta 15 minutos o 200 MB.
 3. Pulsa **Transcribir** y revisa los subtítulos. Se ven encima del video. Puedes cambiar el texto, los tiempos y la fuente.
-4. Recorta el encuadre, elige el tamaño del lienzo e incrusta una imagen o un video.
+4. En el mismo lienzo, arrastra los bordes del video para agrandarlo o reducirlo. El tamaño del lienzo no cambia. Arrastra el recuadro de subtítulos para moverlo o dejar el texto en 1, 2 o 3 líneas. También puedes incrustar una imagen o un video y moverlo con el mouse.
 5. Marca inicio y fin, elige si quieres quemar los subtítulos y exporta el clip.
 6. Descarga el MP4 o el archivo SRT.
 
@@ -16,7 +16,7 @@ Los proyectos quedan guardados al recargar.
 ## Motor gratuito
 
 - Transcripción: Whisper local (`faster-whisper`, modelo `base`, CPU). Si el servidor no tiene Python/Whisper, el navegador usa Whisper `Xenova/whisper-base` con Transformers.js.
-- Recorte, tamaño, lienzo y subtítulos quemados: ffmpeg.
+- Tamaño del video, lienzo y subtítulos quemados: ffmpeg.
 - Fuentes de subtítulos: DejaVu y Liberation, incluidas en la app.
 - No usa APIs de Grok ni servicios de pago. No pide claves.
 

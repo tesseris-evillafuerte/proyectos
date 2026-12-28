@@ -75,6 +75,63 @@ export function toSrt(cues: Cue[], shift = 0): string {
     .join("\n");
 }
 
+function assStamp(seconds: number): string {
+  const clamped = Math.max(0, seconds);
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  const s = Math.floor(clamped % 60);
+  const cs = Math.round((clamped - Math.floor(clamped)) * 100);
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+}
+
+function assText(text: string) {
+  return text.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}").replace(/\n/g, "\\N");
+}
+
+export function toAss(
+  cues: Cue[],
+  input: {
+    canvasWidth: number;
+    canvasHeight: number;
+    fontName: string;
+    fontSize: number;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  },
+  shift = 0,
+): string {
+  const width = Math.max(2, Math.round(input.canvasWidth));
+  const height = Math.max(2, Math.round(input.canvasHeight));
+  const marginL = Math.max(0, Math.round(input.x * width));
+  const marginR = Math.max(0, Math.round((1 - input.x - input.w) * width));
+  const marginV = Math.max(0, Math.round((1 - input.y - input.h) * height));
+  const fontSize = Math.max(12, Math.round(input.fontSize));
+  const events = cues
+    .map((cue) => {
+      const start = Math.max(0, cue.start - shift);
+      const end = Math.max(start + 0.04, cue.end - shift);
+      return `Dialogue: 0,${assStamp(start)},${assStamp(end)},Default,,0,0,0,,${assText(cue.text.trim())}`;
+    })
+    .join("\n");
+  return `[Script Info]
+ScriptType: v4.00+
+PlayResX: ${width}
+PlayResY: ${height}
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,${input.fontName},${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,${marginL},${marginR},${marginV},1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+${events}
+`;
+}
+
 export function cuesForRange(cues: Cue[], start: number, end: number): Cue[] {
   return cues
     .filter((cue) => cue.end > start && cue.start < end)

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   DEFAULT_EDITOR_SETTINGS,
   SUBTITLE_FONTS,
+  fitVideoBox,
   fontById,
   parseEditorSettings,
   type EditorSettings,
@@ -35,31 +36,42 @@ type Project = {
   hasOverlay: boolean;
 };
 
+type Handle = "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+type DragTarget = "video" | "caption" | "overlay";
+type DragState = {
+  target: DragTarget;
+  handle: Handle;
+  startX: number;
+  startY: number;
+  settings: EditorSettings;
+};
+
 const CHUNK = 1024 * 1024;
-const CANVAS_PRESETS = [
-  { id: "original", label: "Original", width: 0, height: 0 },
-  { id: "hd", label: "1280 × 720", width: 1280, height: 720 },
-  { id: "fullhd", label: "1920 × 1080", width: 1920, height: 1080 },
-  { id: "square", label: "1080 × 1080", width: 1080, height: 1080 },
-  { id: "vertical", label: "1080 × 1920", width: 1080, height: 1920 },
-];
+const HANDLES: Handle[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 
 function fmt(seconds: number) {
   if (!Number.isFinite(seconds)) return "0.0";
   return seconds.toFixed(1);
 }
 
-function pct(value: number) {
-  return `${Math.round(value * 100)}%`;
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function fontFromBox(boxH: number, canvasH: number) {
+  return Math.round(clamp((boxH * canvasH) / 4.6, 14, 72));
 }
 
 export function EditorClient({ projectId }: { projectId: string }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayVideoRef = useRef<HTMLVideoElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<DragState | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [cues, setCues] = useState<Cue[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
   const [settings, setSettings] = useState<EditorSettings>(DEFAULT_EDITOR_SETTINGS);
+  const settingsRef = useRef(settings);
   const [time, setTime] = useState(0);
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(5);
@@ -70,6 +82,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const [saved, setSaved] = useState("");
   const [sourceSize, setSourceSize] = useState({ width: 1280, height: 720 });
   const [overlayStamp, setOverlayStamp] = useState(0);
+  const [stageHeight, setStageHeight] = useState(360);
 
   async function load() {
     const response = await fetch(`/api/projects/${projectId}`);
@@ -78,7 +91,9 @@ export function EditorClient({ projectId }: { projectId: string }) {
     setProject(data.project);
     setCues(data.cues ?? []);
     setClips(data.clips ?? []);
-    setSettings(parseEditorSettings(data.project?.editorSettings));
+    const loaded = parseEditorSettings(data.project?.editorSettings);
+    settingsRef.current = loaded;
+    setSettings(loaded);
     if (data.project?.width && data.project?.height) {
       setSourceSize({ width: data.project.width, height: data.project.height });
     }
@@ -91,25 +106,43 @@ export function EditorClient({ projectId }: { projectId: string }) {
     load().catch((err) => setError(err instanceof Error ? err.message : "Error al cargar."));
   }, [projectId]);
 
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const update = () => setStageHeight(stage.getBoundingClientRect().height || 360);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [project, settings.canvasWidth, settings.canvasHeight, sourceSize]);
+
   const activeCue = useMemo(
     () => cues.find((cue) => time >= cue.start && time <= cue.end) ?? null,
     [cues, time],
   );
   const font = fontById(settings.subtitleFont);
-  const cropWidthPx = sourceSize.width * settings.cropW;
-  const cropHeightPx = sourceSize.height * settings.cropH;
-  const canvasWidth = settings.canvasWidth || cropWidthPx;
-  const canvasHeight = settings.canvasHeight || cropHeightPx;
-  const fit = Math.min(canvasWidth / cropWidthPx, canvasHeight / cropHeightPx);
-  const videoBox = {
-    width: ((cropWidthPx * fit) / canvasWidth) * 100,
-    height: ((cropHeightPx * fit) / canvasHeight) * 100,
-    left: ((canvasWidth - cropWidthPx * fit) / 2 / canvasWidth) * 100,
-    top: ((canvasHeight - cropHeightPx * fit) / 2 / canvasHeight) * 100,
-  };
+  const canvasWidth = settings.canvasWidth || sourceSize.width;
+  const canvasHeight = settings.canvasHeight || sourceSize.height;
+  const videoBox =
+    settings.videoW > 0 && settings.videoH > 0
+      ? { x: settings.videoX, y: settings.videoY, w: settings.videoW, h: settings.videoH }
+      : (() => {
+          const fitted = fitVideoBox(
+            sourceSize.width * settings.cropW,
+            sourceSize.height * settings.cropH,
+            canvasWidth,
+            canvasHeight,
+          );
+          return { x: fitted.videoX, y: fitted.videoY, w: fitted.videoW, h: fitted.videoH };
+        })();
+  const previewFont = Math.max(12, settings.subtitleSize * (stageHeight / Math.max(1, canvasHeight)));
 
   function patchSettings(patch: Partial<EditorSettings>) {
-    setSettings((current) => parseEditorSettings({ ...current, ...patch }));
+    setSettings((current) => {
+      const next = parseEditorSettings({ ...current, ...patch });
+      settingsRef.current = next;
+      return next;
+    });
     setSaved("");
   }
 
@@ -123,8 +156,120 @@ export function EditorClient({ projectId }: { projectId: string }) {
     if (!response.ok) throw new Error(data.error || "No pude guardar.");
     setCues(data.cues ?? []);
     setProject(data.project);
-    setSettings(parseEditorSettings(data.project?.editorSettings));
+    const loaded = parseEditorSettings(data.project?.editorSettings);
+    settingsRef.current = loaded;
+    setSettings(loaded);
     return data;
+  }
+
+  function currentSettings(): EditorSettings {
+    return parseEditorSettings({
+      ...settingsRef.current,
+      canvasWidth: settingsRef.current.canvasWidth || sourceSize.width,
+      canvasHeight: settingsRef.current.canvasHeight || sourceSize.height,
+      videoX: settingsRef.current.videoW > 0 ? settingsRef.current.videoX : videoBox.x,
+      videoY: settingsRef.current.videoH > 0 ? settingsRef.current.videoY : videoBox.y,
+      videoW: settingsRef.current.videoW > 0 ? settingsRef.current.videoW : videoBox.w,
+      videoH: settingsRef.current.videoH > 0 ? settingsRef.current.videoH : videoBox.h,
+    });
+  }
+
+  async function saveLayout(next = currentSettings()) {
+    try {
+      await persist(cues, next);
+      setSaved("Lienzo guardado.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No pude guardar el lienzo.");
+    }
+  }
+
+  function beginDrag(event: ReactPointerEvent<HTMLElement>, target: DragTarget, handle: Handle) {
+    event.preventDefault();
+    event.stopPropagation();
+    const stage = stageRef.current;
+    if (!stage) return;
+    stage.setPointerCapture(event.pointerId);
+    const locked = currentSettings();
+    setSettings(locked);
+    dragRef.current = {
+      target,
+      handle,
+      startX: event.clientX,
+      startY: event.clientY,
+      settings: locked,
+    };
+  }
+
+  function onStagePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current;
+    const stage = stageRef.current;
+    if (!drag || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    const dx = (event.clientX - drag.startX) / Math.max(1, rect.width);
+    const dy = (event.clientY - drag.startY) / Math.max(1, rect.height);
+    const base = drag.settings;
+
+    if (drag.target === "overlay") {
+      if (drag.handle === "move") {
+        patchSettings({
+          overlayX: clamp(base.overlayX + dx, 0, 1 - base.overlayW),
+          overlayY: clamp(base.overlayY + dy, 0, 0.95),
+        });
+        return;
+      }
+      const nextW = clamp(base.overlayW + (drag.handle.includes("w") ? -dx : dx), 0.08, 0.8);
+      const nextX = drag.handle.includes("w") ? clamp(base.overlayX + base.overlayW - nextW, 0, 1 - nextW) : base.overlayX;
+      patchSettings({ overlayW: nextW, overlayX: nextX });
+      return;
+    }
+
+    const box =
+      drag.target === "video"
+        ? { x: base.videoX, y: base.videoY, w: base.videoW, h: base.videoH }
+        : { x: base.subtitleX, y: base.subtitleY, w: base.subtitleW, h: base.subtitleH };
+    const minW = drag.target === "video" ? 0.12 : 0.18;
+    const minH = drag.target === "video" ? 0.12 : 0.08;
+    const maxH = drag.target === "caption" ? 0.45 : 1;
+    let { x, y, w, h } = box;
+    if (drag.handle === "move") {
+      x = clamp(box.x + dx, 0, 1 - box.w);
+      y = clamp(box.y + dy, 0, 1 - box.h);
+    } else {
+      if (drag.handle.includes("e")) w = clamp(box.w + dx, minW, 1 - box.x);
+      if (drag.handle.includes("s")) h = clamp(box.h + dy, minH, Math.min(maxH, 1 - box.y));
+      if (drag.handle.includes("w")) {
+        const nextX = clamp(box.x + dx, 0, box.x + box.w - minW);
+        w = box.w + (box.x - nextX);
+        x = nextX;
+      }
+      if (drag.handle.includes("n")) {
+        const nextY = clamp(box.y + dy, Math.max(0, box.y + box.h - maxH), box.y + box.h - minH);
+        h = box.h + (box.y - nextY);
+        y = nextY;
+      }
+    }
+    if (drag.target === "video") {
+      patchSettings({ videoX: x, videoY: y, videoW: w, videoH: h, canvasWidth, canvasHeight });
+    } else {
+      patchSettings({
+        subtitleX: x,
+        subtitleY: y,
+        subtitleW: w,
+        subtitleH: h,
+        subtitleSize: fontFromBox(h, canvasHeight),
+        canvasWidth,
+        canvasHeight,
+      });
+    }
+  }
+
+  function onStagePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    if (stageRef.current?.hasPointerCapture(event.pointerId)) {
+      stageRef.current.releasePointerCapture(event.pointerId);
+    }
+    void saveLayout(currentSettings());
   }
 
   async function transcribe() {
@@ -147,7 +292,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
           project?.language || "es",
           (message) => setSaved(message),
         );
-        await persist(local.cues, settings);
+        await persist(local.cues, currentSettings());
         setSaved("Transcripción lista con Whisper en el navegador.");
         return;
       }
@@ -163,23 +308,10 @@ export function EditorClient({ projectId }: { projectId: string }) {
     setBusy("save");
     setError("");
     try {
-      await persist(next, settings);
+      await persist(next, currentSettings());
       setSaved("Cambios guardados.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No pude guardar.");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function saveCanvas() {
-    setBusy("canvas");
-    setError("");
-    try {
-      await persist(cues, settings);
-      setSaved("Lienzo guardado.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No pude guardar el lienzo.");
     } finally {
       setBusy("");
     }
@@ -243,7 +375,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
     setError("");
     setSaved("");
     try {
-      await persist(cues, settings);
+      await persist(cues, currentSettings());
       const response = await fetch(`/api/projects/${projectId}/clips`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -295,7 +427,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
         <div className="brand">
           <p><a href="/">← Tus proyectos</a></p>
           <h1>{project.title}</h1>
-          <p>Revisa el habla, corrige los subtítulos y arma el lienzo antes de exportar.</p>
+          <p>Arrastra los bordes del video para cambiar su tamaño. El lienzo no cambia. Arrastra el recuadro de subtítulos para moverlo o dejar el texto en 1, 2 o 3 líneas.</p>
         </div>
         <div className="row">
           <a className="btn ghost" href={`/api/projects/${projectId}/srt`}>Descargar SRT</a>
@@ -307,12 +439,16 @@ export function EditorClient({ projectId }: { projectId: string }) {
 
       {error ? <p className="error">{error}</p> : null}
       {project.transcriptError ? <p className="error">{project.transcriptError}</p> : null}
-      {saved ? <p className="ok">{saved}</p> : null}
+      <p className="ok status-line">{saved || "\u00a0"}</p>
 
       <div className="editor">
         <section className="card">
           <div
+            ref={stageRef}
             className="stage"
+            onPointerMove={onStagePointerMove}
+            onPointerUp={onStagePointerUp}
+            onPointerCancel={onStagePointerUp}
             style={{
               aspectRatio: `${canvasWidth} / ${canvasHeight}`,
               background: settings.background,
@@ -322,11 +458,12 @@ export function EditorClient({ projectId }: { projectId: string }) {
             <div
               className="stage-video"
               style={{
-                left: `${videoBox.left}%`,
-                top: `${videoBox.top}%`,
-                width: `${videoBox.width}%`,
-                height: `${videoBox.height}%`,
+                left: `${videoBox.x * 100}%`,
+                top: `${videoBox.y * 100}%`,
+                width: `${videoBox.w * 100}%`,
+                height: `${videoBox.h * 100}%`,
               }}
+              onPointerDown={(event) => beginDrag(event, "video", "move")}
             >
               <video
                 ref={videoRef}
@@ -348,12 +485,21 @@ export function EditorClient({ projectId }: { projectId: string }) {
                   top: `${-(settings.cropY / settings.cropH) * 100}%`,
                 }}
               />
+              {HANDLES.map((handle) => (
+                <span
+                  key={handle}
+                  className={`handle handle-${handle}`}
+                  onPointerDown={(event) => beginDrag(event, "video", handle)}
+                />
+              ))}
             </div>
             {project.hasOverlay && project.overlayKind === "image" ? (
               <img
                 className="stage-overlay"
                 src={overlayUrl}
                 alt={project.overlayName || "Imagen del lienzo"}
+                draggable={false}
+                onPointerDown={(event) => beginDrag(event, "overlay", "move")}
                 style={{
                   left: `${settings.overlayX * 100}%`,
                   top: `${settings.overlayY * 100}%`,
@@ -369,6 +515,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
                 muted
                 loop
                 playsInline
+                onPointerDown={(event) => beginDrag(event, "overlay", "move")}
                 style={{
                   left: `${settings.overlayX * 100}%`,
                   top: `${settings.overlayY * 100}%`,
@@ -376,20 +523,53 @@ export function EditorClient({ projectId }: { projectId: string }) {
                 }}
               />
             ) : null}
-            {activeCue ? (
-              <div
-                className="stage-caption"
-                style={{ fontFamily: `"${font.family}", sans-serif`, fontSize: `${settings.subtitleSize}px` }}
-              >
-                {activeCue.text}
-              </div>
+            {project.hasOverlay ? (
+              <>
+                <span
+                  className="handle handle-e overlay-handle"
+                  style={{
+                    left: `calc(${(settings.overlayX + settings.overlayW) * 100}% - 7px)`,
+                    top: `calc(${settings.overlayY * 100}% + 12px)`,
+                  }}
+                  onPointerDown={(event) => beginDrag(event, "overlay", "e")}
+                />
+                <span
+                  className="handle handle-w overlay-handle"
+                  style={{
+                    left: `calc(${settings.overlayX * 100}% - 7px)`,
+                    top: `calc(${settings.overlayY * 100}% + 12px)`,
+                  }}
+                  onPointerDown={(event) => beginDrag(event, "overlay", "w")}
+                />
+              </>
             ) : null}
+            <div
+              className="stage-caption"
+              onPointerDown={(event) => beginDrag(event, "caption", "move")}
+              style={{
+                left: `${settings.subtitleX * 100}%`,
+                top: `${settings.subtitleY * 100}%`,
+                width: `${settings.subtitleW * 100}%`,
+                height: `${settings.subtitleH * 100}%`,
+                fontFamily: `"${font.family}", sans-serif`,
+                fontSize: `${previewFont}px`,
+              }}
+            >
+              <span className="caption-text">{activeCue?.text || "Subtítulos"}</span>
+              {HANDLES.map((handle) => (
+                <span
+                  key={handle}
+                  className={`handle handle-${handle}`}
+                  onPointerDown={(event) => beginDrag(event, "caption", handle)}
+                />
+              ))}
+            </div>
           </div>
           <div className="row" style={{ marginTop: 12 }}>
             <button className="btn secondary" onClick={() => void togglePlay()}>
               {playing ? "Pausar" : "Reproducir"}
             </button>
-            <span className="muted">Los subtítulos se ven sobre el video mientras reproduces.</span>
+            <span className="muted">Usa el mouse: arrastra el video o los subtítulos sobre el lienzo.</span>
           </div>
           <div className="timeline">
             <input
@@ -412,67 +592,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
 
           <div className="card" style={{ marginTop: 16, boxShadow: "none" }}>
             <h2>Lienzo</h2>
-            <p className="note">Recorta el video, cambia el tamaño de salida e incrusta una imagen o un video.</p>
-            <label className="field">
-              Tamaño de salida
-              <select
-                value={`${settings.canvasWidth}x${settings.canvasHeight}`}
-                onChange={(e) => {
-                  const preset = CANVAS_PRESETS.find((item) => `${item.width}x${item.height}` === e.target.value);
-                  if (preset) patchSettings({ canvasWidth: preset.width, canvasHeight: preset.height });
-                }}
-              >
-                {CANVAS_PRESETS.map((preset) => (
-                  <option key={preset.id} value={`${preset.width}x${preset.height}`}>{preset.label}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Recorte horizontal {pct(settings.cropW)}
-              <input
-                type="range"
-                min={10}
-                max={100}
-                value={Math.round(settings.cropW * 100)}
-                onChange={(e) => {
-                  const cropW = Number(e.target.value) / 100;
-                  patchSettings({ cropW, cropX: Math.min(settings.cropX, 1 - cropW) });
-                }}
-              />
-            </label>
-            <label className="field">
-              Recorte vertical {pct(settings.cropH)}
-              <input
-                type="range"
-                min={10}
-                max={100}
-                value={Math.round(settings.cropH * 100)}
-                onChange={(e) => {
-                  const cropH = Number(e.target.value) / 100;
-                  patchSettings({ cropH, cropY: Math.min(settings.cropY, 1 - cropH) });
-                }}
-              />
-            </label>
-            <label className="field">
-              Posición horizontal del recorte {pct(settings.cropX)}
-              <input
-                type="range"
-                min={0}
-                max={Math.round((1 - settings.cropW) * 100)}
-                value={Math.round(settings.cropX * 100)}
-                onChange={(e) => patchSettings({ cropX: Number(e.target.value) / 100 })}
-              />
-            </label>
-            <label className="field">
-              Posición vertical del recorte {pct(settings.cropY)}
-              <input
-                type="range"
-                min={0}
-                max={Math.round((1 - settings.cropH) * 100)}
-                value={Math.round(settings.cropY * 100)}
-                onChange={(e) => patchSettings({ cropY: Number(e.target.value) / 100 })}
-              />
-            </label>
+            <p className="note">El lienzo se queda del mismo tamaño. Incrusta una imagen o un video y muévelo arrastrándolo.</p>
             <label className="field">
               Incrustar imagen o video
               <input
@@ -488,46 +608,11 @@ export function EditorClient({ projectId }: { projectId: string }) {
             {project.hasOverlay ? (
               <>
                 <p className="muted">Incrustado: {project.overlayName}</p>
-                <label className="field">
-                  Ancho del archivo incrustado {pct(settings.overlayW)}
-                  <input
-                    type="range"
-                    min={8}
-                    max={80}
-                    value={Math.round(settings.overlayW * 100)}
-                    onChange={(e) => patchSettings({ overlayW: Number(e.target.value) / 100 })}
-                  />
-                </label>
-                <label className="field">
-                  Posición horizontal {pct(settings.overlayX)}
-                  <input
-                    type="range"
-                    min={0}
-                    max={90}
-                    value={Math.round(settings.overlayX * 100)}
-                    onChange={(e) => patchSettings({ overlayX: Number(e.target.value) / 100 })}
-                  />
-                </label>
-                <label className="field">
-                  Posición vertical {pct(settings.overlayY)}
-                  <input
-                    type="range"
-                    min={0}
-                    max={90}
-                    value={Math.round(settings.overlayY * 100)}
-                    onChange={(e) => patchSettings({ overlayY: Number(e.target.value) / 100 })}
-                  />
-                </label>
                 <button className="btn ghost" disabled={busy !== ""} onClick={() => void clearOverlay()}>
                   Quitar del lienzo
                 </button>
               </>
             ) : null}
-            <div className="row" style={{ marginTop: 12 }}>
-              <button className="btn" disabled={busy !== ""} onClick={() => void saveCanvas()}>
-                {busy === "canvas" ? "Guardando…" : "Guardar lienzo"}
-              </button>
-            </div>
           </div>
 
           <div className="card" style={{ marginTop: 16, boxShadow: "none" }}>
@@ -601,17 +686,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
               ))}
             </select>
           </label>
-          <label className="field">
-            Tamaño de la fuente {settings.subtitleSize}px
-            <input
-              type="range"
-              min={14}
-              max={72}
-              value={settings.subtitleSize}
-              onChange={(e) => patchSettings({ subtitleSize: Number(e.target.value) })}
-            />
-          </label>
-          <p className="note">Puedes corregir el texto y los tiempos. Pulsa Guardar para que queden al recargar.</p>
+          <p className="note">Puedes corregir el texto y los tiempos. En el lienzo, arrastra el recuadro para moverlo o cambiar su tamaño. Pulsa Guardar para que queden al recargar.</p>
           <div className="cue-list">
             {cues.length === 0 ? <p className="muted">Transcribe el video o agrega subtítulos a mano.</p> : null}
             {cues.map((cue, index) => (
