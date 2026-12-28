@@ -19,50 +19,52 @@ export const maxDuration = 300;
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, ctx: Ctx) {
-  const identity = await requireIdentity(request);
-  if (identity instanceof Response) return identity;
-  const { id } = await ctx.params;
-  const project = await getOwnedProject(id, identity.sub);
-  if (!project) return errorJson("No encontré ese proyecto.", 404);
-  if (project.status !== "ready" || !project.source_object_id) {
-    return errorJson("Primero termina de subir el video.");
-  }
-  const body = (await request.json().catch(() => null)) as
-    | { start?: number; end?: number; title?: string; burnSubtitles?: boolean }
-    | null;
-  if (!body) return errorJson("No se pudo leer la solicitud.");
-  const start = Number(body.start);
-  const end = Number(body.end);
-  const duration = Number(project.duration_sec ?? 0);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-    return errorJson("Marca un inicio y un fin válidos.");
-  }
-  if (start < 0 || (duration > 0 && start >= duration)) {
-    return errorJson("El inicio queda fuera del video.");
-  }
-  const clippedEnd = duration > 0 ? Math.min(end, duration) : end;
-  if (clippedEnd - start > MAX_CLIP_SEC) {
-    return errorJson("El clip puede durar hasta 10 minutos.");
-  }
-  if (clippedEnd - start < 0.2) return errorJson("El clip es demasiado corto.");
-
-  const clipId = newId();
-  const title =
-    String(body.title ?? "").trim().slice(0, 160) ||
-    `Clip ${start.toFixed(1)}–${clippedEnd.toFixed(1)}`;
-  const burn = Boolean(body.burnSubtitles);
-  await sql(
-    `insert into clips (id, project_id, owner, title, start_sec, end_sec, burn_subtitles, status)
-     values ($1, $2, $3, $4, $5, $6, $7, 'running')`,
-    [clipId, id, identity.sub, title, start, clippedEnd, burn],
-  );
-
-  const dir = await mkdtemp(path.join(tmpdir(), "ve-clip-"));
-  const inputPath = path.join(dir, "source.bin");
-  const outputPath = path.join(dir, "clip.mp4");
-  const assPath = path.join(dir, "clip.ass");
-  const overlayPath = path.join(dir, "overlay.bin");
+  let clipId = "";
+  let dir = "";
   try {
+    const identity = await requireIdentity(request);
+    if (identity instanceof Response) return identity;
+    const { id } = await ctx.params;
+    const project = await getOwnedProject(id, identity.sub);
+    if (!project) return errorJson("No encontré ese proyecto.", 404);
+    if (project.status !== "ready" || !project.source_object_id) {
+      return errorJson("Primero termina de subir el video.");
+    }
+    const body = (await request.json().catch(() => null)) as
+      | { start?: number; end?: number; title?: string; burnSubtitles?: boolean }
+      | null;
+    if (!body) return errorJson("No se pudo leer la solicitud.");
+    const start = Number(body.start);
+    const end = Number(body.end);
+    const duration = Number(project.duration_sec ?? 0);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      return errorJson("Marca un inicio y un fin válidos.");
+    }
+    if (start < 0 || (duration > 0 && start >= duration)) {
+      return errorJson("El inicio queda fuera del video.");
+    }
+    const clippedEnd = duration > 0 ? Math.min(end, duration) : end;
+    if (clippedEnd - start > MAX_CLIP_SEC) {
+      return errorJson("El clip puede durar hasta 10 minutos.");
+    }
+    if (clippedEnd - start < 0.2) return errorJson("El clip es demasiado corto.");
+
+    clipId = newId();
+    const title =
+      String(body.title ?? "").trim().slice(0, 160) ||
+      `Clip ${start.toFixed(1)}–${clippedEnd.toFixed(1)}`;
+    const burn = Boolean(body.burnSubtitles);
+    await sql(
+      `insert into clips (id, project_id, owner, title, start_sec, end_sec, burn_subtitles, status)
+       values ($1, $2, $3, $4, $5, $6, $7, 'running')`,
+      [clipId, id, identity.sub, title, start, clippedEnd, burn],
+    );
+
+    dir = await mkdtemp(path.join(tmpdir(), "ve-clip-"));
+    const inputPath = path.join(dir, "source.bin");
+    const outputPath = path.join(dir, "clip.mp4");
+    const assPath = path.join(dir, "clip.ass");
+    const overlayPath = path.join(dir, "overlay.bin");
     const source = await readMediaObject(project.source_object_id, identity.sub);
     await writeFile(inputPath, source);
     const settings = parseEditorSettings(project.editor_settings);
@@ -138,12 +140,18 @@ export async function POST(request: Request, ctx: Ctx) {
       [output.length, objectId, clipId, identity.sub],
     );
     const clips = await listClips(id, identity.sub);
-    return json({ clip: publicClip(clips.find((c) => c.id === clipId)!), clips: clips.map(publicClip) });
+    const clip = clips.find((c) => c.id === clipId);
+    if (!clip) return errorJson("El clip se exportó, pero no pude leerlo.", 500);
+    return json({ clip: publicClip(clip), clips: clips.map(publicClip) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "No pude exportar el clip.";
-    await sql("update clips set status = 'error', error = $1 where id = $2", [message.slice(0, 500), clipId]);
+    if (clipId) {
+      await sql("update clips set status = 'error', error = $1 where id = $2", [message.slice(0, 500), clipId]).catch(
+        () => undefined,
+      );
+    }
     return errorJson(`No pude exportar el clip. ${message}`.slice(0, 400), 500);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }

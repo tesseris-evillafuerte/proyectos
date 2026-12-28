@@ -4,13 +4,18 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import {
   CANVAS_PRESETS,
   DEFAULT_EDITOR_SETTINGS,
+  MAX_VIDEO_SIZE,
+  MIN_CROP_SIZE,
+  MIN_VIDEO_SIZE,
   SUBTITLE_FONTS,
   fitVideoBox,
   fontById,
   parseEditorSettings,
+  presetForCanvas,
   type CanvasPresetId,
   type EditorSettings,
 } from "../lib/editor-settings";
+import { readApiJson } from "../lib/read-api";
 
 type Cue = { id?: string; start: number; end: number; text: string };
 type Clip = {
@@ -39,7 +44,7 @@ type Project = {
 };
 
 type Handle = "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
-type DragTarget = "video" | "caption" | "overlay";
+type DragTarget = "video" | "caption" | "overlay" | "crop";
 type DragState = {
   target: DragTarget;
   handle: Handle;
@@ -58,6 +63,42 @@ function fmt(seconds: number) {
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
+}
+
+function clampMove(pos: number, size: number) {
+  const visible = 0.08;
+  return clamp(pos, visible - size, 1 - visible);
+}
+
+function resizeVideoKeepingAspect(
+  box: { x: number; y: number; w: number; h: number },
+  handle: Handle,
+  dx: number,
+  dy: number,
+  canvasW: number,
+  canvasH: number,
+) {
+  const pixelAspect = (box.w * canvasW) / Math.max(0.0001, box.h * canvasH);
+  const fromWest = handle.includes("w");
+  const fromNorth = handle.includes("n");
+  const nextW = fromWest ? box.w - dx : box.w + dx;
+  const nextH = fromNorth ? box.h - dy : box.h + dy;
+  const dwPx = Math.abs((nextW - box.w) * canvasW);
+  const dhPx = Math.abs((nextH - box.h) * canvasH);
+  let w = box.w;
+  let h = box.h;
+  if (dwPx >= dhPx) {
+    w = clamp(nextW, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE);
+    h = clamp((w * canvasW) / pixelAspect / canvasH, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE);
+    w = clamp((h * canvasH * pixelAspect) / canvasW, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE);
+  } else {
+    h = clamp(nextH, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE);
+    w = clamp((h * canvasH * pixelAspect) / canvasW, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE);
+    h = clamp((w * canvasW) / pixelAspect / canvasH, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE);
+  }
+  const x = fromWest ? box.x + box.w - w : box.x;
+  const y = fromNorth ? box.y + box.h - h : box.y;
+  return { x, y, w, h };
 }
 
 function fontFromBox(boxH: number, canvasH: number) {
@@ -87,10 +128,16 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const [stageHeight, setStageHeight] = useState(360);
   const [customWidth, setCustomWidth] = useState(1280);
   const [customHeight, setCustomHeight] = useState(720);
+  const [cropMode, setCropMode] = useState(false);
 
   async function load() {
     const response = await fetch(`/api/projects/${projectId}`);
-    const data = await response.json();
+    const data = await readApiJson<{
+      error?: string;
+      project: Project;
+      cues?: Cue[];
+      clips?: Clip[];
+    }>(response, "No encontré el proyecto.");
     if (!response.ok) throw new Error(data.error || "No encontré el proyecto.");
     setProject(data.project);
     setCues(data.cues ?? []);
@@ -104,7 +151,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
       setSourceSize({ width: data.project.width, height: data.project.height });
     }
     if (data.project?.durationSec) {
-      setEnd((current) => (current === 5 ? Math.min(8, data.project.durationSec) : current));
+      setEnd((current) => (current === 5 ? Math.min(8, data.project.durationSec ?? 8) : current));
     }
   }
 
@@ -129,6 +176,10 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const font = fontById(settings.subtitleFont);
   const canvasWidth = settings.canvasWidth || sourceSize.width;
   const canvasHeight = settings.canvasHeight || sourceSize.height;
+  const canvasPresetValue =
+    settings.canvasWidth > 1 && settings.canvasHeight > 1
+      ? settings.canvasPreset
+      : presetForCanvas(canvasWidth, canvasHeight);
   const videoBox =
     settings.videoW > 0 && settings.videoH > 0
       ? { x: settings.videoX, y: settings.videoY, w: settings.videoW, h: settings.videoH }
@@ -158,7 +209,12 @@ export function EditorClient({ projectId }: { projectId: string }) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ cues: nextCues, title: project?.title, editorSettings: nextSettings }),
     });
-    const data = await response.json();
+    const data = await readApiJson<{
+      error?: string;
+      project: Project;
+      cues?: Cue[];
+      clips?: Clip[];
+    }>(response, "No pude guardar.");
     if (!response.ok) throw new Error(data.error || "No pude guardar.");
     setCues(data.cues ?? []);
     setProject(data.project);
@@ -169,10 +225,14 @@ export function EditorClient({ projectId }: { projectId: string }) {
   }
 
   function currentSettings(): EditorSettings {
+    const nextWidth = settingsRef.current.canvasWidth || sourceSize.width;
+    const nextHeight = settingsRef.current.canvasHeight || sourceSize.height;
     return parseEditorSettings({
       ...settingsRef.current,
-      canvasWidth: settingsRef.current.canvasWidth || sourceSize.width,
-      canvasHeight: settingsRef.current.canvasHeight || sourceSize.height,
+      canvasWidth: nextWidth,
+      canvasHeight: nextHeight,
+      canvasPreset:
+        settingsRef.current.canvasPreset === "custom" ? "custom" : presetForCanvas(nextWidth, nextHeight),
       videoX: settingsRef.current.videoW > 0 ? settingsRef.current.videoX : videoBox.x,
       videoY: settingsRef.current.videoH > 0 ? settingsRef.current.videoY : videoBox.y,
       videoW: settingsRef.current.videoW > 0 ? settingsRef.current.videoW : videoBox.w,
@@ -261,27 +321,69 @@ export function EditorClient({ projectId }: { projectId: string }) {
       return;
     }
 
+    if (drag.target === "crop") {
+      const box = { x: base.cropX, y: base.cropY, w: base.cropW, h: base.cropH };
+      let { x, y, w, h } = box;
+      if (drag.handle === "move") {
+        x = clamp(box.x + dx / Math.max(0.0001, base.videoW), 0, 1 - box.w);
+        y = clamp(box.y + dy / Math.max(0.0001, base.videoH), 0, 1 - box.h);
+      } else {
+        const localDx = dx / Math.max(0.0001, base.videoW);
+        const localDy = dy / Math.max(0.0001, base.videoH);
+        if (drag.handle.includes("e")) w = clamp(box.w + localDx, MIN_CROP_SIZE, 1 - box.x);
+        if (drag.handle.includes("s")) h = clamp(box.h + localDy, MIN_CROP_SIZE, 1 - box.y);
+        if (drag.handle.includes("w")) {
+          const nextX = clamp(box.x + localDx, 0, box.x + box.w - MIN_CROP_SIZE);
+          w = box.w + (box.x - nextX);
+          x = nextX;
+        }
+        if (drag.handle.includes("n")) {
+          const nextY = clamp(box.y + localDy, 0, box.y + box.h - MIN_CROP_SIZE);
+          h = box.h + (box.y - nextY);
+          y = nextY;
+        }
+      }
+      patchSettings({ cropX: x, cropY: y, cropW: w, cropH: h, canvasWidth, canvasHeight });
+      return;
+    }
+
     const box =
       drag.target === "video"
         ? { x: base.videoX, y: base.videoY, w: base.videoW, h: base.videoH }
         : { x: base.subtitleX, y: base.subtitleY, w: base.subtitleW, h: base.subtitleH };
-    const minW = drag.target === "video" ? 0.12 : 0.18;
-    const minH = drag.target === "video" ? 0.12 : 0.08;
-    const maxH = drag.target === "caption" ? 0.45 : 1;
+    const minW = drag.target === "video" ? MIN_VIDEO_SIZE : 0.18;
+    const minH = drag.target === "video" ? MIN_VIDEO_SIZE : 0.08;
+    const maxW = drag.target === "video" ? MAX_VIDEO_SIZE : 1;
+    const maxH = drag.target === "caption" ? 0.45 : drag.target === "video" ? MAX_VIDEO_SIZE : 1;
     let { x, y, w, h } = box;
     if (drag.handle === "move") {
-      x = clamp(box.x + dx, 0, 1 - box.w);
-      y = clamp(box.y + dy, 0, 1 - box.h);
+      if (drag.target === "video") {
+        x = clampMove(box.x + dx, box.w);
+        y = clampMove(box.y + dy, box.h);
+      } else {
+        x = clamp(box.x + dx, 0, 1 - box.w);
+        y = clamp(box.y + dy, 0, 1 - box.h);
+      }
+    } else if (drag.target === "video" && drag.handle.length === 2) {
+      ({ x, y, w, h } = resizeVideoKeepingAspect(box, drag.handle, dx, dy, canvasWidth, canvasHeight));
     } else {
-      if (drag.handle.includes("e")) w = clamp(box.w + dx, minW, 1 - box.x);
-      if (drag.handle.includes("s")) h = clamp(box.h + dy, minH, Math.min(maxH, 1 - box.y));
+      if (drag.handle.includes("e")) w = clamp(box.w + dx, minW, Math.min(maxW, drag.target === "video" ? maxW : 1 - box.x));
+      if (drag.handle.includes("s")) h = clamp(box.h + dy, minH, Math.min(maxH, drag.target === "video" ? maxH : 1 - box.y));
       if (drag.handle.includes("w")) {
-        const nextX = clamp(box.x + dx, 0, box.x + box.w - minW);
+        const nextX = clamp(
+          box.x + dx,
+          drag.target === "video" ? box.x + box.w - maxW : 0,
+          box.x + box.w - minW,
+        );
         w = box.w + (box.x - nextX);
         x = nextX;
       }
       if (drag.handle.includes("n")) {
-        const nextY = clamp(box.y + dy, Math.max(0, box.y + box.h - maxH), box.y + box.h - minH);
+        const nextY = clamp(
+          box.y + dy,
+          drag.target === "video" ? box.y + box.h - maxH : Math.max(0, box.y + box.h - maxH),
+          box.y + box.h - minH,
+        );
         h = box.h + (box.y - nextY);
         y = nextY;
       }
@@ -310,13 +412,52 @@ export function EditorClient({ projectId }: { projectId: string }) {
     void saveLayout(currentSettings());
   }
 
+  async function applyCrop() {
+    const croppedW = sourceSize.width * settingsRef.current.cropW;
+    const croppedH = sourceSize.height * settingsRef.current.cropH;
+    const box = currentSettings();
+    const pixelW = box.videoW * canvasWidth;
+    const nextH = clamp((pixelW * croppedH) / Math.max(1, croppedW) / canvasHeight, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE);
+    const next = parseEditorSettings({
+      ...box,
+      videoH: nextH,
+      canvasWidth,
+      canvasHeight,
+    });
+    settingsRef.current = next;
+    setSettings(next);
+    setCropMode(false);
+    await saveLayout(next);
+    setSaved("Recorte aplicado.");
+  }
+
+  async function clearCrop() {
+    const next = parseEditorSettings({
+      ...currentSettings(),
+      cropX: 0,
+      cropY: 0,
+      cropW: 1,
+      cropH: 1,
+    });
+    settingsRef.current = next;
+    setSettings(next);
+    setCropMode(false);
+    await saveLayout(next);
+    setSaved("Quité el recorte.");
+  }
+
   async function transcribe() {
     setBusy("transcribe");
     setError("");
     setSaved("");
     try {
       const response = await fetch(`/api/projects/${projectId}/transcribe`, { method: "POST" });
-      const data = await response.json();
+      const data = await readApiJson<{
+        error?: string;
+        fallback?: string;
+        project: Project;
+        cues?: Cue[];
+      }>(response, "No pude transcribir.");
       if (response.ok) {
         setProject(data.project);
         setCues(data.cues ?? []);
@@ -365,7 +506,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ fileName: file.name, mime: file.type, sizeBytes: file.size }),
       });
-      const createdData = await created.json();
+      const createdData = await readApiJson<{ error?: string }>(created, "No pude subir el archivo del lienzo.");
       if (!created.ok) throw new Error(createdData.error || "No pude subir el archivo del lienzo.");
       let offset = 0;
       while (offset < file.size) {
@@ -374,12 +515,15 @@ export function EditorClient({ projectId }: { projectId: string }) {
           method: "PUT",
           body: chunk,
         });
-        const putData = await put.json();
+        const putData = await readApiJson<{ error?: string }>(put, "Falló la subida del lienzo.");
         if (!put.ok) throw new Error(putData.error || "Falló la subida del lienzo.");
         offset += chunk.size;
       }
       const fresh = await fetch(`/api/projects/${projectId}`);
-      const freshData = await fresh.json();
+      const freshData = await readApiJson<{ error?: string; project: Project; clips?: Clip[] }>(
+        fresh,
+        "No pude actualizar el lienzo.",
+      );
       if (!fresh.ok) throw new Error(freshData.error || "No pude actualizar el lienzo.");
       setProject(freshData.project);
       setClips(freshData.clips ?? []);
@@ -397,7 +541,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
     setError("");
     try {
       const response = await fetch(`/api/projects/${projectId}/overlay`, { method: "DELETE" });
-      const data = await response.json();
+      const data = await readApiJson<{ error?: string; project: Project }>(response, "No pude quitar el archivo.");
       if (!response.ok) throw new Error(data.error || "No pude quitar el archivo.");
       setProject(data.project);
       setSaved("Quité el archivo del lienzo.");
@@ -419,7 +563,10 @@ export function EditorClient({ projectId }: { projectId: string }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ start, end, burnSubtitles: burn }),
       });
-      const data = await response.json();
+      const data = await readApiJson<{ error?: string; clips?: Clip[] }>(
+        response,
+        "No pude exportar el clip. Recarga la página e inténtalo de nuevo.",
+      );
       if (!response.ok) throw new Error(data.error || "No pude exportar el clip.");
       setClips(data.clips ?? []);
       setSaved("Clip exportado.");
@@ -465,7 +612,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
         <div className="brand">
           <p><a href="/">← Tus proyectos</a></p>
           <h1>{project.title}</h1>
-          <p>Arrastra los bordes del video para cambiar su tamaño. El lienzo no cambia. Arrastra el recuadro de subtítulos para moverlo o dejar el texto en 1, 2 o 3 líneas.</p>
+          <p>Arrastra las esquinas del video para cambiar su tamaño sin deformarlo. El video puede salirse del lienzo. El recorte se hace sobre el lienzo. Arrastra el recuadro de subtítulos para moverlo o dejar el texto en 1, 2 o 3 líneas.</p>
         </div>
         <div className="row">
           <a className="btn ghost" href={`/api/projects/${projectId}/srt`}>Descargar SRT</a>
@@ -481,6 +628,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
 
       <div className="editor">
         <section className="card">
+          <div className="stage-shell">
           <div
             ref={stageRef}
             className="stage"
@@ -501,7 +649,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
                 width: `${videoBox.w * 100}%`,
                 height: `${videoBox.h * 100}%`,
               }}
-              onPointerDown={(event) => beginDrag(event, "video", "move")}
+              onPointerDown={(event) => beginDrag(event, cropMode ? "crop" : "video", "move")}
             >
               <video
                 ref={videoRef}
@@ -516,20 +664,46 @@ export function EditorClient({ projectId }: { projectId: string }) {
                 onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
-                style={{
-                  width: `${100 / settings.cropW}%`,
-                  height: `${100 / settings.cropH}%`,
-                  left: `${-(settings.cropX / settings.cropW) * 100}%`,
-                  top: `${-(settings.cropY / settings.cropH) * 100}%`,
-                }}
+                style={
+                  cropMode
+                    ? { width: "100%", height: "100%", left: 0, top: 0 }
+                    : {
+                        width: `${100 / settings.cropW}%`,
+                        height: `${100 / settings.cropH}%`,
+                        left: `${-(settings.cropX / settings.cropW) * 100}%`,
+                        top: `${-(settings.cropY / settings.cropH) * 100}%`,
+                      }
+                }
               />
-              {HANDLES.map((handle) => (
-                <span
-                  key={handle}
-                  className={`handle handle-${handle}`}
-                  onPointerDown={(event) => beginDrag(event, "video", handle)}
-                />
-              ))}
+              {cropMode ? (
+                <div
+                  className="stage-crop"
+                  style={{
+                    left: `${settings.cropX * 100}%`,
+                    top: `${settings.cropY * 100}%`,
+                    width: `${settings.cropW * 100}%`,
+                    height: `${settings.cropH * 100}%`,
+                  }}
+                  onPointerDown={(event) => beginDrag(event, "crop", "move")}
+                >
+                  <span className="crop-label">Recorte</span>
+                  {HANDLES.map((handle) => (
+                    <span
+                      key={handle}
+                      className={`handle handle-${handle}`}
+                      onPointerDown={(event) => beginDrag(event, "crop", handle)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                HANDLES.map((handle) => (
+                  <span
+                    key={handle}
+                    className={`handle handle-${handle}`}
+                    onPointerDown={(event) => beginDrag(event, "video", handle)}
+                  />
+                ))
+              )}
             </div>
             {project.hasOverlay && project.overlayKind === "image" ? (
               <img
@@ -603,11 +777,35 @@ export function EditorClient({ projectId }: { projectId: string }) {
               ))}
             </div>
           </div>
+          </div>
           <div className="row" style={{ marginTop: 12 }}>
             <button className="btn secondary" onClick={() => void togglePlay()}>
               {playing ? "Pausar" : "Reproducir"}
             </button>
-            <span className="muted">Usa el mouse: arrastra el video o los subtítulos sobre el lienzo.</span>
+            <span className="muted">
+              {cropMode
+                ? "Arrastra el recuadro para elegir qué parte del video se queda."
+                : "Usa el mouse: arrastra el video o los subtítulos. Las esquinas conservan la proporción."}
+            </span>
+          </div>
+          <div className="row" style={{ marginTop: 10 }}>
+            {cropMode ? (
+              <>
+                <button className="btn" disabled={busy !== ""} onClick={() => void applyCrop()}>
+                  Aplicar recorte
+                </button>
+                <button className="btn secondary" disabled={busy !== ""} onClick={() => setCropMode(false)}>
+                  Cancelar
+                </button>
+              </>
+            ) : (
+              <button className="btn secondary" disabled={busy !== ""} onClick={() => setCropMode(true)}>
+                Recortar
+              </button>
+            )}
+            <button className="btn ghost" disabled={busy !== ""} onClick={() => void clearCrop()}>
+              Quitar recorte
+            </button>
           </div>
           <div className="timeline">
             <input
@@ -634,7 +832,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
             <label className="field">
               Tamaño del lienzo
               <select
-                value={settings.canvasPreset}
+                value={canvasPresetValue}
                 onChange={(e) => {
                   const preset = e.target.value as CanvasPresetId;
                   if (preset === "custom") {

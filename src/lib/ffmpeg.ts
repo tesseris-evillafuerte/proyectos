@@ -152,8 +152,8 @@ export async function cutClip(input: {
       : fitVideoBox(cropW, cropH, canvasW, canvasH);
   const videoW = even(canvasW * fitted.videoW);
   const videoH = even(canvasH * fitted.videoH);
-  const videoX = Math.min(Math.round(canvasW * fitted.videoX), Math.max(0, canvasW - videoW));
-  const videoY = Math.min(Math.round(canvasH * fitted.videoY), Math.max(0, canvasH - videoH));
+  const videoX = Math.round(canvasW * fitted.videoX);
+  const videoY = Math.round(canvasH * fitted.videoY);
   const bg = input.settings.background.replace("#", "0x");
   const fontsDir = path.join(process.cwd(), "public", "fonts");
 
@@ -165,9 +165,11 @@ export async function cutClip(input: {
   }
 
   const filters: string[] = [];
+  filters.push(`color=c=${bg}:s=${canvasW}x${canvasH}:d=${duration.toFixed(3)}[canvas]`);
   filters.push(
-    `[0:v]crop=${cropW}:${cropH}:${cropX}:${cropY},scale=${videoW}:${videoH},pad=${canvasW}:${canvasH}:${videoX}:${videoY}:color=${bg},setsar=1[base]`,
+    `[0:v]crop=${cropW}:${cropH}:${cropX}:${cropY},scale=${videoW}:${videoH},setsar=1[scaled]`,
   );
+  filters.push(`[canvas][scaled]overlay=${videoX}:${videoY}:eof_action=repeat:shortest=1[base]`);
   let last = "base";
   if (input.overlayPath) {
     const overlayW = even(canvasW * input.settings.overlayW);

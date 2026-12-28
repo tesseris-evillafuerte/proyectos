@@ -20,6 +20,10 @@ export const CANVAS_PRESETS = [
 
 export type CanvasPresetId = (typeof CANVAS_PRESETS)[number]["id"] | "custom";
 
+export const MIN_VIDEO_SIZE = 0.12;
+export const MAX_VIDEO_SIZE = 4;
+export const MIN_CROP_SIZE = 0.1;
+
 export function presetForCanvas(width: number, height: number): CanvasPresetId {
   if (width < 2 || height < 2) return "16:9";
   const ratio = width / height;
@@ -82,6 +86,7 @@ function clamp(value: number, min: number, max: number) {
 
 function parseCanvasPreset(raw: unknown, width: number, height: number): CanvasPresetId {
   if (raw === "custom") return "custom";
+  if (width > 1 && height > 1) return presetForCanvas(width, height);
   if (CANVAS_PRESETS.some((preset) => preset.id === raw)) return raw as CanvasPresetId;
   return presetForCanvas(width, height);
 }
@@ -117,8 +122,8 @@ export function parseEditorSettings(raw: unknown): EditorSettings {
   } else if (raw && typeof raw === "object") {
     data = raw as Record<string, unknown>;
   }
-  const cropW = clamp(Number(data.cropW ?? 1), 0.1, 1);
-  const cropH = clamp(Number(data.cropH ?? 1), 0.1, 1);
+  const cropW = clamp(Number(data.cropW ?? 1), MIN_CROP_SIZE, 1);
+  const cropH = clamp(Number(data.cropH ?? 1), MIN_CROP_SIZE, 1);
   const font = fontById(String(data.subtitleFont ?? "dejavu-sans")).id;
   const background = String(data.background ?? "#10141c");
   const videoW = Number(data.videoW ?? 0);
@@ -134,10 +139,10 @@ export function parseEditorSettings(raw: unknown): EditorSettings {
     cropY: clamp(Number(data.cropY ?? 0), 0, 1 - cropH),
     cropW,
     cropH,
-    videoX: hasVideoBox ? clamp(Number(data.videoX ?? 0), 0, 0.95) : 0,
-    videoY: hasVideoBox ? clamp(Number(data.videoY ?? 0), 0, 0.95) : 0,
-    videoW: hasVideoBox ? clamp(videoW, 0.12, 1) : 0,
-    videoH: hasVideoBox ? clamp(videoH, 0.12, 1) : 0,
+    videoX: hasVideoBox ? clamp(Number(data.videoX ?? 0), 1 - MAX_VIDEO_SIZE, 1 - MIN_VIDEO_SIZE) : 0,
+    videoY: hasVideoBox ? clamp(Number(data.videoY ?? 0), 1 - MAX_VIDEO_SIZE, 1 - MIN_VIDEO_SIZE) : 0,
+    videoW: hasVideoBox ? clamp(videoW, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE) : 0,
+    videoH: hasVideoBox ? clamp(videoH, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE) : 0,
     subtitleFont: font,
     subtitleSize: Math.round(clamp(Number(data.subtitleSize ?? 28), 14, 120)),
     subtitleX: clamp(Number(data.subtitleX ?? 0.08), 0, 1 - subtitleW),

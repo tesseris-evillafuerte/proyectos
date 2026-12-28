@@ -66,17 +66,28 @@ export async function appendMediaBytes(objectId: string, owner: string, bytes: B
     }
   }
 
+  const pending: Array<{ idx: number; data: Buffer }> = [];
+  const flush = async () => {
+    if (pending.length === 0) return;
+    const values: unknown[] = [];
+    const placeholders = pending.map((chunk, index) => {
+      const base = index * 3;
+      values.push(objectId, chunk.idx, chunk.data);
+      return `($${base + 1}, $${base + 2}, $${base + 3})`;
+    });
+    await sql(`insert into media_chunks (object_id, idx, data) values ${placeholders.join(", ")}`, values);
+    pending.length = 0;
+  };
+
   while (offset < bytes.length) {
     const slice = bytes.subarray(offset, offset + STORE_CHUNK_BYTES);
-    await sql("insert into media_chunks (object_id, idx, data) values ($1, $2, $3)", [
-      objectId,
-      chunkCount,
-      slice,
-    ]);
+    pending.push({ idx: chunkCount, data: Buffer.from(slice) });
     chunkCount += 1;
     size += slice.length;
     offset += slice.length;
+    if (pending.length >= 8) await flush();
   }
+  await flush();
 
   await sql("update media_objects set size_bytes = $1, chunk_count = $2 where id = $3 and owner = $4", [
     size,
