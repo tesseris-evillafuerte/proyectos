@@ -5,6 +5,15 @@ export const MAX_DURATION_SEC = 15 * 60;
 export const MAX_CLIP_SEC = 10 * 60;
 export const MAX_CUES = 2000;
 export const MAX_CUE_CHARS = 280;
+export const MAX_OVERLAY_BYTES = 20 * 1024 * 1024;
+export const ALLOWED_OVERLAY_MIME = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+]);
 export const ALLOWED_MIME = new Set([
   "video/mp4",
   "video/webm",

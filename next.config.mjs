@@ -6,6 +6,7 @@ const nextConfig = {
       "./node_modules/ffmpeg-static/ffmpeg",
       "./node_modules/ffprobe-static/**",
       "./scripts/transcribe_local.py",
+      "./public/fonts/**",
     ],
   },
 };

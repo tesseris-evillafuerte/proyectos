@@ -1,6 +1,7 @@
 import { requireIdentity } from "../../../../lib/auth";
 import { sql } from "../../../../lib/db";
 import { errorJson, json } from "../../../../lib/http";
+import { parseEditorSettings } from "../../../../lib/editor-settings";
 import { MAX_CUE_CHARS, MAX_CUES } from "../../../../lib/limits";
 import { newId } from "../../../../lib/ids";
 import { deleteMediaObject } from "../../../../lib/media-store";
@@ -44,6 +45,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
         title?: string;
         language?: string;
         cues?: Array<{ id?: string; start: number; end: number; text: string }>;
+        editorSettings?: unknown;
       }
     | null;
   if (!body) return errorJson("No se pudo leer la solicitud.");
@@ -60,6 +62,14 @@ export async function PATCH(request: Request, ctx: Ctx) {
   if (typeof body.language === "string") {
     await sql("update projects set language = $1, updated_at = now() where id = $2 and owner = $3", [
       body.language.trim().slice(0, 8) || "es",
+      id,
+      identity.sub,
+    ]);
+  }
+  if (body.editorSettings !== undefined) {
+    const settings = parseEditorSettings(body.editorSettings);
+    await sql("update projects set editor_settings = $1, updated_at = now() where id = $2 and owner = $3", [
+      JSON.stringify(settings),
       id,
       identity.sub,
     ]);
@@ -111,6 +121,7 @@ export async function DELETE(request: Request, ctx: Ctx) {
   if (!project) return errorJson("No encontré ese proyecto.", 404);
   const clips = await listClips(id, identity.sub);
   if (project.source_object_id) await deleteMediaObject(project.source_object_id, identity.sub);
+  if (project.overlay_object_id) await deleteMediaObject(project.overlay_object_id, identity.sub);
   for (const clip of clips) {
     if (clip.object_id) await deleteMediaObject(clip.object_id, identity.sub);
   }

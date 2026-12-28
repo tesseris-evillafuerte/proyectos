@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
+import { even, evenOffset, fontById, type EditorSettings } from "./editor-settings";
 
 async function exists(filePath: string | null | undefined): Promise<string | null> {
   if (!filePath) return null;
@@ -114,31 +115,65 @@ export async function extractAudio(inputPath: string, outputPath: string): Promi
   ]);
 }
 
+function escapeFilterPath(filePath: string) {
+  return filePath.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
 export async function cutClip(input: {
   inputPath: string;
   outputPath: string;
   start: number;
   end: number;
   subtitlePath?: string | null;
+  settings: EditorSettings;
+  sourceWidth: number;
+  sourceHeight: number;
+  overlayPath?: string | null;
+  overlayKind?: string | null;
 }): Promise<void> {
   const bin = await ffmpegPath();
   const duration = Math.max(0.1, input.end - input.start);
-  const args = [
-    "-y",
-    "-ss",
-    input.start.toFixed(3),
-    "-i",
-    input.inputPath,
-    "-t",
-    duration.toFixed(3),
-  ];
-  if (input.subtitlePath) {
-    const escaped = input.subtitlePath.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
-    args.push(
-      "-vf",
-      `subtitles='${escaped}':force_style='FontName=DejaVu Sans,FontSize=22,PrimaryColour=&H00FFFFFF&,OutlineColour=&H00000000&,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=28'`,
-    );
+  const srcW = Math.max(2, input.sourceWidth || 1280);
+  const srcH = Math.max(2, input.sourceHeight || 720);
+  const cropW = even(srcW * input.settings.cropW);
+  const cropH = even(srcH * input.settings.cropH);
+  const cropX = Math.min(evenOffset(srcW * input.settings.cropX), Math.max(0, srcW - cropW));
+  const cropY = Math.min(evenOffset(srcH * input.settings.cropY), Math.max(0, srcH - cropH));
+  const canvasW = even(input.settings.canvasWidth || cropW);
+  const canvasH = even(input.settings.canvasHeight || cropH);
+  const bg = input.settings.background.replace("#", "0x");
+  const font = fontById(input.settings.subtitleFont);
+  const fontsDir = path.join(process.cwd(), "public", "fonts");
+
+  const args = ["-y", "-ss", input.start.toFixed(3), "-t", duration.toFixed(3), "-i", input.inputPath];
+  if (input.overlayPath) {
+    if (input.overlayKind === "video") args.push("-stream_loop", "-1");
+    else args.push("-loop", "1");
+    args.push("-i", input.overlayPath);
   }
+
+  const filters: string[] = [];
+  filters.push(
+    `[0:v]crop=${cropW}:${cropH}:${cropX}:${cropY},scale=${canvasW}:${canvasH}:force_original_aspect_ratio=decrease,pad=${canvasW}:${canvasH}:(ow-iw)/2:(oh-ih)/2:color=${bg},setsar=1[base]`,
+  );
+  let last = "base";
+  if (input.overlayPath) {
+    const overlayW = even(canvasW * input.settings.overlayW);
+    const overlayX = Math.round(canvasW * input.settings.overlayX);
+    const overlayY = Math.round(canvasH * input.settings.overlayY);
+    filters.push(`[1:v]scale=${overlayW}:-2[ov]`);
+    filters.push(`[base][ov]overlay=${overlayX}:${overlayY}:eof_action=repeat[laid]`);
+    last = "laid";
+  }
+  if (input.subtitlePath) {
+    const size = input.settings.subtitleSize;
+    filters.push(
+      `[${last}]subtitles='${escapeFilterPath(input.subtitlePath)}':fontsdir='${escapeFilterPath(fontsDir)}':force_style='FontName=${font.family},FontSize=${size},PrimaryColour=&H00FFFFFF&,OutlineColour=&H00000000&,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=28'[vout]`,
+    );
+    last = "vout";
+  }
+
+  args.push("-filter_complex", filters.join(";"), "-map", `[${last}]`, "-map", "0:a?");
   args.push(
     "-c:v",
     "libx264",
@@ -154,6 +189,7 @@ export async function cutClip(input: {
     "+faststart",
     "-pix_fmt",
     "yuv420p",
+    "-shortest",
     input.outputPath,
   );
   await runCommand(bin, args, 240_000);

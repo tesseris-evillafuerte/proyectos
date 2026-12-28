@@ -1,4 +1,5 @@
 import { sql } from "./db";
+import { parseEditorSettings } from "./editor-settings";
 import { isUuid } from "./ids";
 
 export type ProjectRow = {
@@ -16,6 +17,11 @@ export type ProjectRow = {
   transcript_status: string;
   transcript_error: string | null;
   source_object_id: string | null;
+  editor_settings: string | null;
+  overlay_object_id: string | null;
+  overlay_kind: string | null;
+  overlay_mime: string | null;
+  overlay_name: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -90,6 +96,10 @@ export function publicProject(row: ProjectRow) {
     language: row.language,
     transcriptStatus: row.transcript_status,
     transcriptError: row.transcript_error,
+    editorSettings: parseEditorSettings(row.editor_settings),
+    overlayKind: row.overlay_kind,
+    overlayName: row.overlay_name,
+    hasOverlay: Boolean(row.overlay_object_id),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

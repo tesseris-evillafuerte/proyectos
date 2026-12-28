@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { requireIdentity } from "../../../../../lib/auth";
 import { sql } from "../../../../../lib/db";
-import { cutClip } from "../../../../../lib/ffmpeg";
+import { parseEditorSettings } from "../../../../../lib/editor-settings";
+import { cutClip, probeMedia } from "../../../../../lib/ffmpeg";
 import { errorJson, json } from "../../../../../lib/http";
 import { newId } from "../../../../../lib/ids";
 import { MAX_CLIP_SEC } from "../../../../../lib/limits";
@@ -60,9 +61,24 @@ export async function POST(request: Request, ctx: Ctx) {
   const inputPath = path.join(dir, "source.bin");
   const outputPath = path.join(dir, "clip.mp4");
   const srtPath = path.join(dir, "clip.srt");
+  const overlayPath = path.join(dir, "overlay.bin");
   try {
     const source = await readMediaObject(project.source_object_id, identity.sub);
     await writeFile(inputPath, source);
+    const settings = parseEditorSettings(project.editor_settings);
+    let sourceWidth = Number(project.width ?? 0);
+    let sourceHeight = Number(project.height ?? 0);
+    if (sourceWidth < 2 || sourceHeight < 2) {
+      const probe = await probeMedia(inputPath);
+      sourceWidth = probe.width ?? 1280;
+      sourceHeight = probe.height ?? 720;
+    }
+    let overlayFile: string | null = null;
+    if (project.overlay_object_id) {
+      const overlay = await readMediaObject(project.overlay_object_id, identity.sub);
+      await writeFile(overlayPath, overlay);
+      overlayFile = overlayPath;
+    }
     let subtitlePath: string | null = null;
     if (burn) {
       const cues = await listCues(id);
@@ -82,6 +98,11 @@ export async function POST(request: Request, ctx: Ctx) {
       start,
       end: clippedEnd,
       subtitlePath,
+      settings,
+      sourceWidth,
+      sourceHeight,
+      overlayPath: overlayFile,
+      overlayKind: project.overlay_kind,
     });
     const output = await readFile(outputPath);
     const objectId = await replaceMediaBytes({
