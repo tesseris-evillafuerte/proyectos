@@ -1,6 +1,6 @@
 import { requireIdentity } from "../../../lib/auth";
 import { json } from "../../../lib/http";
-import { transcriptionMode } from "../../../lib/transcribe";
+import { transcriptionEngine, transcriptionMode } from "../../../lib/transcribe";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   return json({
     name: identity.kind === "key" ? identity.name || "Clave de acceso" : identity.name || "Tú",
     transcription: transcriptionMode(),
-    engine: "faster-whisper-base",
-    browserFallback: "whisper-base",
+    engine: transcriptionEngine(),
+    browserFallback: "whisper-small",
   });
 }

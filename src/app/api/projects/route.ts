@@ -20,7 +20,15 @@ export async function POST(request: Request) {
   const identity = await requireIdentity(request);
   if (identity instanceof Response) return identity;
   const body = (await request.json().catch(() => null)) as
-    | { title?: string; fileName?: string; mime?: string; sizeBytes?: number; language?: string }
+    | {
+        title?: string;
+        fileName?: string;
+        mime?: string;
+        sizeBytes?: number;
+        language?: string;
+        generateSubtitles?: boolean;
+        generateClips?: boolean;
+      }
     | null;
   if (!body) return errorJson("No se pudo leer la solicitud.");
   const fileName = String(body.fileName ?? "").trim();
@@ -39,6 +47,8 @@ export async function POST(request: Request) {
   const id = newId();
   const title = String(body.title ?? "").trim() || fileName.replace(/\.[^.]+$/, "") || "Video sin título";
   const language = String(body.language ?? "es").slice(0, 8) || "es";
+  const generateSubtitles = body.generateSubtitles !== false;
+  const generateClips = body.generateClips !== false;
   const objectId = await createMediaObject({
     owner: identity.sub,
     projectId: id,
@@ -47,9 +57,22 @@ export async function POST(request: Request) {
   });
   await sql(
     `insert into projects
-      (id, owner, title, status, source_name, mime, size_bytes, language, source_object_id)
-     values ($1, $2, $3, 'uploading', $4, $5, $6, $7, $8)`,
-    [id, identity.sub, title.slice(0, 160), fileName.slice(0, 240), mime, sizeBytes, language, objectId],
+      (id, owner, title, status, source_name, mime, size_bytes, language, source_object_id,
+       generate_subtitles, generate_clips, auto_job_status)
+     values ($1, $2, $3, 'uploading', $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      id,
+      identity.sub,
+      title.slice(0, 160),
+      fileName.slice(0, 240),
+      mime,
+      sizeBytes,
+      language,
+      objectId,
+      generateSubtitles,
+      generateClips,
+      generateSubtitles || generateClips ? "pending" : "idle",
+    ],
   );
   return json({ id, objectId, chunkBytes: 1024 * 1024 });
 }

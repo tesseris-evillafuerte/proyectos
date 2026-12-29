@@ -27,9 +27,13 @@ export function HomeClient() {
   const [name, setName] = useState("Tú");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [drag, setDrag] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [generateSubtitles, setGenerateSubtitles] = useState(true);
+  const [generateClips, setGenerateClips] = useState(true);
 
   async function refresh() {
     const [me, list] = await Promise.all([
@@ -54,10 +58,18 @@ export function HomeClient() {
     [],
   );
 
+  function chooseFile(file: File) {
+    setError("");
+    setPendingFile(file);
+    setGenerateSubtitles(true);
+    setGenerateClips(true);
+  }
+
   async function uploadFile(file: File) {
     setError("");
     setBusy(true);
     setProgress(0);
+    setStatus("Subiendo el video…");
     try {
       const created = await fetch("/api/projects", {
         method: "POST",
@@ -68,6 +80,8 @@ export function HomeClient() {
           sizeBytes: file.size,
           title: file.name.replace(/\.[^.]+$/, ""),
           language: "es",
+          generateSubtitles,
+          generateClips,
         }),
       }).then(async (r) => {
         const data = await r.json();
@@ -89,9 +103,15 @@ export function HomeClient() {
         setProgress(Math.round((offset / file.size) * 100));
       }
 
+      setStatus("Leyendo el video…");
       const done = await fetch(`/api/projects/${created.id}/upload`, { method: "POST" });
       const doneData = await done.json();
       if (!done.ok) throw new Error(doneData.error || "No pude leer el video.");
+      setStatus(
+        generateSubtitles || generateClips
+          ? "Video listo. Voy a generar lo que marcaste…"
+          : "Video listo.",
+      );
       router.push(`/proyecto/${created.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No pude subir el video.");
@@ -124,7 +144,7 @@ export function HomeClient() {
               e.preventDefault();
               setDrag(false);
               const file = e.dataTransfer.files[0];
-              if (file) void uploadFile(file);
+              if (file) chooseFile(file);
             }}
             style={drag ? { borderColor: "#f0a35e" } : undefined}
           >
@@ -140,16 +160,45 @@ export function HomeClient() {
                   disabled={busy}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) void uploadFile(file);
+                    if (file) chooseFile(file);
                     e.currentTarget.value = "";
                   }}
                 />
               </label>
             </div>
+            {pendingFile ? (
+              <div className="upload-options">
+                <p className="muted">Archivo: {pendingFile.name}</p>
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={generateSubtitles}
+                    disabled={busy}
+                    onChange={(e) => setGenerateSubtitles(e.target.checked)}
+                  />
+                  Generar subtítulos
+                </label>
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={generateClips}
+                    disabled={busy}
+                    onChange={(e) => setGenerateClips(e.target.checked)}
+                  />
+                  Generar clips
+                </label>
+                <p className="note">
+                  Los subtítulos quedan para editarlos. Los clips se cortan en los silencios de la voz, de máximo 30 segundos, sin partir una frase.
+                </p>
+                <button className="btn" disabled={busy} onClick={() => void uploadFile(pendingFile)}>
+                  Subir video
+                </button>
+              </div>
+            ) : null}
             {busy ? (
               <>
                 <div className="progress"><span style={{ width: `${progress}%` }} /></div>
-                <p className="muted">Subiendo… {progress}%</p>
+                <p className="muted">{status || "Subiendo…"} {progress}%</p>
               </>
             ) : null}
             {error ? <p className="error">{error}</p> : null}

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build && node scripts/migrate.mjs",
+    "build": "python3 scripts/ensure_whisper.py && next build && node scripts/migrate.mjs",
     "start": "next start --port 3000",
     "migrate": "node scripts/migrate.mjs"
   },

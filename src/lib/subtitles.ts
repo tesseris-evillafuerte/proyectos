@@ -1,6 +1,11 @@
 export type Word = { text: string; start: number; end: number };
 export type Cue = { id?: string; start: number; end: number; text: string };
 
+export function roundTime(value: number) {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 100) / 100;
+}
+
 const MAX_CHARS = 42;
 const MAX_DUR = 5.2;
 const MIN_DUR = 0.8;
@@ -16,9 +21,9 @@ export function groupWords(words: Word[]): Cue[] {
       current = [];
       return;
     }
-    const start = current[0].start;
-    let end = current[current.length - 1].end;
-    if (end - start < MIN_DUR) end = start + MIN_DUR;
+    const start = roundTime(current[0].start);
+    let end = roundTime(current[current.length - 1].end);
+    if (end - start < MIN_DUR) end = roundTime(start + MIN_DUR);
     cues.push({ start, end, text });
     current = [];
   };
@@ -49,8 +54,8 @@ export function cuesFromPlainText(text: string, duration: number): Cue[] {
   const total = Math.max(duration, parts.length * MIN_DUR);
   const slice = total / parts.length;
   return parts.map((part, i) => ({
-    start: i * slice,
-    end: Math.min(total, (i + 1) * slice),
+    start: roundTime(i * slice),
+    end: roundTime(Math.min(total, (i + 1) * slice)),
     text: part.slice(0, 280),
   }));
 }

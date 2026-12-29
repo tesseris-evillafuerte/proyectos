@@ -25,8 +25,8 @@ export async function POST(request: Request, ctx: Ctx) {
       | { start?: number; end?: number; title?: string; burnSubtitles?: boolean }
       | null;
     if (!body) return errorJson("No se pudo leer la solicitud.");
-    const start = Number(body.start);
-    const end = Number(body.end);
+    const start = Math.round(Number(body.start) * 100) / 100;
+    const end = Math.round(Number(body.end) * 100) / 100;
     const duration = Number(project.duration_sec ?? 0);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
       return errorJson("Marca un inicio y un fin válidos.");
@@ -34,7 +34,7 @@ export async function POST(request: Request, ctx: Ctx) {
     if (start < 0 || (duration > 0 && start >= duration)) {
       return errorJson("El inicio queda fuera del video.");
     }
-    const clippedEnd = duration > 0 ? Math.min(end, duration) : end;
+    const clippedEnd = Math.round((duration > 0 ? Math.min(end, duration) : end) * 100) / 100;
     if (clippedEnd - start > MAX_CLIP_SEC) {
       return errorJson("El clip puede durar hasta 10 minutos.");
     }

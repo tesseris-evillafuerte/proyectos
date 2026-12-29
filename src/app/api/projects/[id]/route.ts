@@ -48,6 +48,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
         language?: string;
         cues?: Array<{ id?: string; start: number; end: number; text: string }>;
         editorSettings?: unknown;
+        transcriptEngine?: string;
       }
     | null;
   if (!body) return errorJson("No se pudo leer la solicitud.");
@@ -76,12 +77,18 @@ export async function PATCH(request: Request, ctx: Ctx) {
       identity.sub,
     ]);
   }
+  if (typeof body.transcriptEngine === "string" && body.transcriptEngine.trim()) {
+    await sql(
+      "update projects set transcript_engine = $1, transcript_status = 'ready', transcript_error = null, updated_at = now() where id = $2 and owner = $3",
+      [body.transcriptEngine.trim().slice(0, 80), id, identity.sub],
+    );
+  }
   if (Array.isArray(body.cues)) {
     if (body.cues.length > MAX_CUES) return errorJson("Hay demasiados subtítulos.");
     const cleaned = [];
     for (const cue of body.cues) {
-      const start = Number(cue.start);
-      const end = Number(cue.end);
+      const start = Math.round(Number(cue.start) * 100) / 100;
+      const end = Math.round(Number(cue.end) * 100) / 100;
       const text = String(cue.text ?? "").trim().slice(0, MAX_CUE_CHARS);
       if (!text) continue;
       if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {

@@ -16,6 +16,13 @@ export type ProjectRow = {
   language: string;
   transcript_status: string;
   transcript_error: string | null;
+  transcript_engine?: string | null;
+  transcript_next_sec?: number | null;
+  transcript_duration_sec?: number | null;
+  generate_subtitles?: boolean | null;
+  generate_clips?: boolean | null;
+  auto_job_status?: string | null;
+  auto_job_note?: string | null;
   source_object_id: string | null;
   editor_settings: string | null;
   overlay_object_id: string | null;
@@ -93,12 +100,19 @@ export function publicProject(row: ProjectRow) {
     sourceName: row.source_name,
     mime: row.mime,
     sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes),
-    durationSec: row.duration_sec,
+    durationSec: row.duration_sec == null ? null : Math.round(Number(row.duration_sec) * 100) / 100,
     width: row.width,
     height: row.height,
     language: row.language,
     transcriptStatus: row.transcript_status,
     transcriptError: row.transcript_error,
+    transcriptEngine: row.transcript_engine ?? null,
+    transcriptNextSec: row.transcript_next_sec == null ? 0 : Math.round(Number(row.transcript_next_sec) * 100) / 100,
+    transcriptDurationSec: row.transcript_duration_sec == null ? null : Math.round(Number(row.transcript_duration_sec) * 100) / 100,
+    generateSubtitles: Boolean(row.generate_subtitles),
+    generateClips: Boolean(row.generate_clips),
+    autoJobStatus: row.auto_job_status ?? "idle",
+    autoJobNote: row.auto_job_note ?? null,
     editorSettings: parseEditorSettings(row.editor_settings),
     overlayKind: row.overlay_kind,
     overlayName: row.overlay_name,
@@ -109,10 +123,12 @@ export function publicProject(row: ProjectRow) {
 }
 
 export function publicCue(row: CueRow) {
+  const start = Math.round(Number(row.start_sec) * 100) / 100;
+  const end = Math.round(Number(row.end_sec) * 100) / 100;
   return {
     id: row.id,
-    start: Number(row.start_sec),
-    end: Number(row.end_sec),
+    start,
+    end,
     text: row.text,
   };
 }
@@ -121,8 +137,8 @@ export function publicClip(row: ClipRow) {
   return {
     id: row.id,
     title: row.title,
-    start: Number(row.start_sec),
-    end: Number(row.end_sec),
+    start: Math.round(Number(row.start_sec) * 100) / 100,
+    end: Math.round(Number(row.end_sec) * 100) / 100,
     burnSubtitles: Boolean(row.burn_subtitles),
     status: row.status,
     error: row.error,

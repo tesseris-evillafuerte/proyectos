@@ -38,6 +38,13 @@ type Project = {
   height: number | null;
   transcriptStatus: string;
   transcriptError: string | null;
+  transcriptEngine?: string | null;
+  transcriptNextSec?: number;
+  transcriptDurationSec?: number | null;
+  generateSubtitles?: boolean;
+  generateClips?: boolean;
+  autoJobStatus?: string;
+  autoJobNote?: string | null;
   language: string;
   editorSettings: EditorSettings;
   overlayKind: string | null;
@@ -61,6 +68,106 @@ const HANDLES: Handle[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 function fmt(seconds: number) {
   if (!Number.isFinite(seconds)) return "0.0";
   return seconds.toFixed(1);
+}
+
+function roundTime(value: number) {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 100) / 100;
+}
+
+function timeInput(value: number) {
+  return roundTime(value).toFixed(2);
+}
+
+function parseTimeDraft(raw: string) {
+  const normalized = raw.trim().replace(",", ".");
+  if (!normalized || normalized === "." || normalized === "-") return null;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
+}
+
+function CueText({
+  value,
+  onChange,
+  onFocus,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onFocus: () => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    node.style.height = "34px";
+    node.style.height = `${Math.min(120, Math.max(34, node.scrollHeight))}px`;
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      className="cue-text"
+      rows={1}
+      aria-label="Texto del subtítulo"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onFocus={onFocus}
+    />
+  );
+}
+
+function TimeField({
+  value,
+  label,
+  className,
+  onCommit,
+}: {
+  value: number;
+  label: string;
+  className?: string;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState(timeInput(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setDraft(timeInput(value));
+  }, [value, focused]);
+
+  return (
+    <input
+      className={className}
+      type="text"
+      inputMode="decimal"
+      aria-label={label}
+      value={focused ? draft : timeInput(value)}
+      onFocus={() => {
+        setFocused(true);
+        setDraft(timeInput(value));
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        const parsed = parseTimeDraft(draft);
+        setFocused(false);
+        if (parsed == null) {
+          setDraft(timeInput(value));
+          return;
+        }
+        const next = roundTime(parsed);
+        setDraft(timeInput(next));
+        onCommit(next);
+      }}
+    />
+  );
+}
+
+function engineLabel(engine: string | null | undefined) {
+  if (!engine) return "";
+  if (engine.includes("small") && engine.includes("navegador")) return "Whisper small en el navegador";
+  if (engine.includes("base") && engine.includes("navegador")) return "Whisper base en el navegador";
+  if (engine.includes("medium")) return "Whisper medium en el servidor";
+  if (engine.includes("small")) return "Whisper small en el servidor";
+  if (engine.includes("base")) return "Whisper base en el servidor";
+  return engine;
 }
 
 function clipFileName(title: string) {
@@ -143,6 +250,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const [customWidth, setCustomWidth] = useState(1280);
   const [customHeight, setCustomHeight] = useState(720);
   const [cropMode, setCropMode] = useState(false);
+  const autoJobStarted = useRef(false);
 
   async function load() {
     const response = await fetch(`/api/projects/${projectId}`);
@@ -154,7 +262,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
     }>(response, "No encontré el proyecto.");
     if (!response.ok) throw new Error(data.error || "No encontré el proyecto.");
     setProject(data.project);
-    setCues(data.cues ?? []);
+    setCues((data.cues ?? []).map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
     setClips(data.clips ?? []);
     const loaded = parseEditorSettings(data.project?.editorSettings);
     settingsRef.current = loaded;
@@ -165,16 +273,27 @@ export function EditorClient({ projectId }: { projectId: string }) {
       setSourceSize({ width: data.project.width, height: data.project.height });
     }
     if (data.project?.durationSec) {
-      setEnd((current) => (current === 5 ? Math.min(8, data.project.durationSec ?? 8) : current));
+      setEnd((current) => (current === 5 ? roundTime(Math.min(8, data.project.durationSec ?? 8)) : current));
     }
-    return data.clips ?? [];
+    return { clips: data.clips ?? [], project: data.project };
   }
 
   useEffect(() => {
     load()
       .then((loaded) => {
-        if (loaded.some((clip) => clip.status === "running")) {
+        const autoPending =
+          loaded.project?.autoJobStatus === "pending" || loaded.project?.autoJobStatus === "clips";
+        if (autoPending) {
+          if (autoJobStarted.current) return;
+          autoJobStarted.current = true;
+          void continueAutoJob(loaded.project);
+          return;
+        }
+        if (loaded.clips.some((clip) => clip.status === "running")) {
           void watchRunningClips();
+        }
+        if (loaded.project?.transcriptStatus === "running") {
+          void transcribe(true);
         }
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Error al cargar."));
@@ -224,11 +343,16 @@ export function EditorClient({ projectId }: { projectId: string }) {
     setSaved("");
   }
 
-  async function persist(nextCues = cues, nextSettings = settings) {
+  async function persist(nextCues = cues, nextSettings = settings, transcriptEngine?: string) {
     const response = await fetch(`/api/projects/${projectId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cues: nextCues, title: project?.title, editorSettings: nextSettings }),
+      body: JSON.stringify({
+        cues: nextCues.map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })),
+        title: project?.title,
+        editorSettings: nextSettings,
+        transcriptEngine,
+      }),
     });
     const data = await readApiJson<{
       error?: string;
@@ -237,7 +361,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
       clips?: Clip[];
     }>(response, "No pude guardar.");
     if (!response.ok) throw new Error(data.error || "No pude guardar.");
-    setCues(data.cues ?? []);
+    setCues((data.cues ?? []).map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
     setProject(data.project);
     const loaded = parseEditorSettings(data.project?.editorSettings);
     settingsRef.current = loaded;
@@ -467,38 +591,151 @@ export function EditorClient({ projectId }: { projectId: string }) {
     setSaved("Quité el recorte.");
   }
 
-  async function transcribe() {
+  async function transcribeInBrowserFallback() {
+    setSaved("El servidor no pudo usar Whisper small. Transcribiendo en tu navegador…");
+    const { transcribeInBrowser } = await import("../lib/browser-whisper");
+    const local = await transcribeInBrowser(
+      `/api/projects/${projectId}/media`,
+      project?.language || "es",
+      (message) => setSaved(message),
+    );
+    const saved = await persist(local.cues, currentSettings(), local.engine);
+    const label = engineLabel(saved.project.transcriptEngine || local.engine);
+    setSaved(`Transcripción lista con ${label}. Puedes corregir el texto si hace falta.`);
+  }
+
+  async function transcribe(resume = false) {
     setBusy("transcribe");
     setError("");
     setSaved("");
+    let ok = false;
     try {
-      const response = await fetch(`/api/projects/${projectId}/transcribe`, { method: "POST" });
-      const data = await readApiJson<{
-        error?: string;
-        fallback?: string;
-        project: Project;
-        cues?: Cue[];
-      }>(response, "No pude transcribir.");
-      if (response.ok) {
+      if (!resume) {
+        const response = await fetch(`/api/projects/${projectId}/transcribe`, { method: "POST" });
+        const data = await readApiJson<{
+          error?: string;
+          fallback?: string;
+          project: Project;
+        }>(response, "No pude transcribir.");
+        if (!response.ok) {
+          if (data.fallback === "browser") {
+            await transcribeInBrowserFallback();
+            ok = true;
+            return ok;
+          }
+          throw new Error(data.error || "No pude transcribir.");
+        }
         setProject(data.project);
-        setCues(data.cues ?? []);
-        return;
       }
-      if (data.fallback === "browser") {
-        setSaved("Whisper del servidor no está disponible. Transcribiendo en tu navegador…");
-        const { transcribeInBrowser } = await import("../lib/browser-whisper");
-        const local = await transcribeInBrowser(
-          `/api/projects/${projectId}/media`,
-          project?.language || "es",
-          (message) => setSaved(message),
-        );
-        await persist(local.cues, currentSettings());
-        setSaved("Transcripción lista con Whisper en el navegador.");
-        return;
+
+      const started = Date.now();
+      while (Date.now() - started < 40 * 60 * 1000) {
+        const response = await fetch(`/api/projects/${projectId}/transcribe-step`, { method: "POST" });
+        const data = await readApiJson<{
+          error?: string;
+          fallback?: string;
+          retry?: boolean;
+          busy?: boolean;
+          project: Project;
+          cues?: Cue[];
+          engine?: string | null;
+        }>(response, "No pude seguir transcribiendo.");
+        if (!response.ok) {
+          if (data.retry) {
+            setSaved("La transcripción tardó más de lo previsto. Voy a reintentar este tramo…");
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            continue;
+          }
+          if (data.fallback === "browser") {
+            await transcribeInBrowserFallback();
+            ok = true;
+            return ok;
+          }
+          throw new Error(data.error || "No pude transcribir.");
+        }
+        setProject(data.project);
+        const next = data.project.transcriptNextSec ?? 0;
+        const total = data.project.transcriptDurationSec ?? data.project.durationSec ?? 0;
+        const label = engineLabel(data.engine || data.project.transcriptEngine) || "Whisper small en el servidor";
+        setSaved(`Transcribiendo con ${label}… ${timeInput(next)} de ${timeInput(total)} s.`);
+        if (data.busy) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          continue;
+        }
+        if (data.project.transcriptStatus === "ready") {
+          setCues((data.cues ?? []).map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
+          setSaved(`Transcripción lista con ${label}. Puedes corregir el texto si hace falta.`);
+          ok = true;
+          return ok;
+        }
+        if (data.project.transcriptStatus === "error") {
+          throw new Error(data.project.transcriptError || "No pude transcribir.");
+        }
       }
-      throw new Error(data.error || "No pude transcribir.");
+      throw new Error("La transcripción está tardando demasiado. Recarga la página para continuar.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No pude transcribir.");
+    } finally {
+      setBusy("");
+    }
+    return ok;
+  }
+
+  async function continueAutoJob(loaded: Project) {
+    setError("");
+    try {
+      if (loaded.generateSubtitles && loaded.transcriptStatus !== "ready") {
+        setSaved("Generando subtítulos…");
+        const transcribed = await transcribe(loaded.transcriptStatus === "running");
+        if (!transcribed) {
+          setSaved("No pude generar los subtítulos. Sigo con los clips usando los silencios de la voz.");
+        }
+      }
+      if (loaded.generateClips) {
+        setBusy("clip");
+        setClipNotice("Partiendo el video en clips por los silencios de la voz…");
+        const response = await fetch(`/api/projects/${projectId}/auto-clips`, { method: "POST" });
+        const data = await readApiJson<{
+          error?: string;
+          project?: Project;
+          clips?: Clip[];
+          note?: string | null;
+        }>(response, "No pude partir el video en clips.");
+        if (!response.ok) throw new Error(data.error || "No pude partir el video en clips.");
+        if (data.project) setProject(data.project);
+        if (data.clips) setClips(data.clips);
+        if (data.note) setSaved(data.note);
+        const pending = (data.clips ?? []).filter((clip) => clip.status === "running");
+        for (const [index, clip] of pending.entries()) {
+          setClipNotice(`Exportando clip ${index + 1} de ${pending.length}…`);
+          await waitForClip(clip.id);
+        }
+        await refreshClips();
+        const note = data.note
+          ? `${data.note} Los clips quedaron guardados en este proyecto.`
+          : "Los clips quedaron guardados en este proyecto. Puedes descargarlos desde la lista.";
+        await fetch(`/api/projects/${projectId}/auto-job`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ status: "done", note }),
+        });
+        setClipNotice(note);
+        setSaved(note);
+      } else {
+        await fetch(`/api/projects/${projectId}/auto-job`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ status: "done" }),
+        });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "No pude terminar la carga.";
+      setError(message);
+      await fetch(`/api/projects/${projectId}/auto-job`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status: "error", note: message }),
+      }).catch(() => undefined);
     } finally {
       setBusy("");
     }
@@ -722,7 +959,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
         const response = await fetch(`/api/projects/${projectId}/clips`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ start, end, burnSubtitles: burn }),
+          body: JSON.stringify({ start: roundTime(start), end: roundTime(end), burnSubtitles: burn }),
         });
         const data = await readApiJson<{ error?: string; clip?: Clip; clips?: Clip[] }>(
           response,
@@ -759,7 +996,25 @@ export function EditorClient({ projectId }: { projectId: string }) {
   }
 
   function updateCue(index: number, patch: Partial<Cue>) {
-    setCues((current) => current.map((cue, i) => (i === index ? { ...cue, ...patch } : cue)));
+    setCues((current) =>
+      current.map((cue, i) => {
+        if (i !== index) return cue;
+        return { ...cue, ...patch };
+      }),
+    );
+    setSaved("");
+  }
+
+  function insertCue(index: number) {
+    setCues((current) => {
+      const previous = current[index - 1];
+      const following = current[index];
+      const start = roundTime(previous ? previous.end : time);
+      const end = roundTime(following && following.start > start ? following.start : start + 2);
+      const next = [...current];
+      next.splice(index, 0, { start, end: Math.max(end, roundTime(start + 0.4)), text: "Nuevo subtítulo" });
+      return next;
+    });
     setSaved("");
   }
 
@@ -805,6 +1060,8 @@ export function EditorClient({ projectId }: { projectId: string }) {
 
       {error ? <p className="error">{error}</p> : null}
       {project.transcriptError ? <p className="error">{project.transcriptError}</p> : null}
+      {project.transcriptEngine ? <p className="muted">Modelo de subtítulos: {engineLabel(project.transcriptEngine)}.</p> : null}
+      {project.autoJobNote ? <p className="note">{project.autoJobNote}</p> : null}
       <p className="ok status-line">{saved || "\u00a0"}</p>
 
       <div className="editor">
@@ -1089,17 +1346,17 @@ export function EditorClient({ projectId }: { projectId: string }) {
           <div className="card" style={{ marginTop: 16, boxShadow: "none" }}>
             <h2>Clip</h2>
             <div className="row">
-              <button className="btn secondary" onClick={() => setStart(Number(time.toFixed(2)))}>Marcar inicio</button>
-              <button className="btn secondary" onClick={() => setEnd(Number(time.toFixed(2)))}>Marcar fin</button>
+              <button className="btn secondary" onClick={() => setStart(roundTime(time))}>Marcar inicio</button>
+              <button className="btn secondary" onClick={() => setEnd(roundTime(time))}>Marcar fin</button>
             </div>
             <div className="row">
               <label className="field" style={{ flex: 1 }}>
                 Inicio (s)
-                <input type="number" step="0.1" value={start} onChange={(e) => setStart(Number(e.target.value))} />
+                <TimeField value={start} label="Inicio del clip" onCommit={setStart} />
               </label>
               <label className="field" style={{ flex: 1 }}>
                 Fin (s)
-                <input type="number" step="0.1" value={end} onChange={(e) => setEnd(Number(e.target.value))} />
+                <TimeField value={end} label="Fin del clip" onCommit={setEnd} />
               </label>
             </div>
             <label className="row">
@@ -1140,16 +1397,8 @@ export function EditorClient({ projectId }: { projectId: string }) {
         <section className="card">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <h2>Subtítulos</h2>
-            <button
-              className="btn ghost"
-              onClick={() =>
-                setCues((current) => [
-                  ...current,
-                  { start: Number(time.toFixed(2)), end: Number((time + 2).toFixed(2)), text: "Nuevo subtítulo" },
-                ])
-              }
-            >
-              Agregar
+            <button className="btn ghost" onClick={() => insertCue(cues.length)}>
+              Insertar subtítulo
             </button>
           </div>
           <label className="field">
@@ -1163,41 +1412,49 @@ export function EditorClient({ projectId }: { projectId: string }) {
               ))}
             </select>
           </label>
-          <p className="note">Puedes corregir el texto y los tiempos. En el lienzo, arrastra el recuadro para moverlo o cambiar su tamaño. Pulsa Guardar para que queden al recargar.</p>
+          <p className="note">Cada subtítulo va en una sola línea: inicio, fin, texto e icono para quitar. Puedes insertar uno nuevo arriba o entre dos líneas. Pulsa Guardar para que queden al recargar.</p>
           <div className="cue-list">
-            {cues.length === 0 ? <p className="muted">Transcribe el video o agrega subtítulos a mano.</p> : null}
+            {cues.length === 0 ? <p className="muted">Transcribe el video o inserta un subtítulo a mano.</p> : null}
             {cues.map((cue, index) => (
-              <div className={`cue ${activeCue === cue ? "active" : ""}`} key={cue.id ?? index}>
-                <div className="times">
-                  <input
-                    type="number"
-                    step="0.1"
+              <div key={cue.id ?? `cue-${index}`}>
+                {index === 0 ? (
+                  <button className="cue-insert" type="button" onClick={() => insertCue(0)}>
+                    Insertar aquí
+                  </button>
+                ) : null}
+                <div className={`cue ${activeCue === cue ? "active" : ""}`}>
+                  <TimeField
+                    className="cue-time"
                     value={cue.start}
-                    onChange={(e) => updateCue(index, { start: Number(e.target.value) })}
+                    label="Inicio del subtítulo"
+                    onCommit={(next) => updateCue(index, { start: next })}
                   />
-                  <input
-                    type="number"
-                    step="0.1"
+                  <TimeField
+                    className="cue-time"
                     value={cue.end}
-                    onChange={(e) => updateCue(index, { end: Number(e.target.value) })}
+                    label="Fin del subtítulo"
+                    onCommit={(next) => updateCue(index, { end: next })}
                   />
-                  <button
-                    className="btn ghost"
-                    onClick={() => {
+                  <CueText
+                    value={cue.text}
+                    onChange={(text) => updateCue(index, { text })}
+                    onFocus={() => {
                       if (videoRef.current) videoRef.current.currentTime = cue.start;
                       setTime(cue.start);
                     }}
+                  />
+                  <button
+                    className="cue-remove"
+                    type="button"
+                    aria-label="Quitar subtítulo"
+                    title="Quitar"
+                    onClick={() => setCues((current) => current.filter((_, i) => i !== index))}
                   >
-                    Ir
+                    ×
                   </button>
                 </div>
-                <textarea value={cue.text} onChange={(e) => updateCue(index, { text: e.target.value })} />
-                <button
-                  className="btn danger"
-                  style={{ marginTop: 8 }}
-                  onClick={() => setCues((current) => current.filter((_, i) => i !== index))}
-                >
-                  Quitar
+                <button className="cue-insert" type="button" onClick={() => insertCue(index + 1)}>
+                  Insertar aquí
                 </button>
               </div>
             ))}

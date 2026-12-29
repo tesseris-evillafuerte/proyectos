@@ -1,4 +1,4 @@
-import { groupWords, type Cue, type Word } from "./subtitles";
+import { groupWords, roundTime, type Cue, type Word } from "./subtitles";
 
 type ProgressFn = (message: string) => void;
 
@@ -32,20 +32,36 @@ export async function transcribeInBrowser(
   language: string,
   onProgress?: ProgressFn,
 ): Promise<{ cues: Cue[]; text: string; engine: string }> {
-  onProgress?.("Descargando el modelo Whisper (gratis, solo la primera vez)…");
+  onProgress?.("El servidor no pudo usar Whisper small. Voy a transcribir en tu navegador con Whisper small…");
   const transformers = await import("@huggingface/transformers");
   const { pipeline, env } = transformers;
   env.allowLocalModels = false;
   const device = typeof navigator !== "undefined" && "gpu" in navigator ? "webgpu" : "wasm";
-  const transcriber = await pipeline("automatic-speech-recognition", "Xenova/whisper-base", {
-    device,
-    dtype: device === "webgpu" ? "fp32" : "q8",
-    progress_callback: (item: { status?: string; file?: string; progress?: number }) => {
-      if (item.status === "progress" && item.file) {
-        onProgress?.(`Descargando ${item.file}… ${Math.round(item.progress ?? 0)}%`);
-      }
-    },
-  });
+  let engine = "whisper-small-navegador";
+  let transcriber;
+  try {
+    transcriber = await pipeline("automatic-speech-recognition", "Xenova/whisper-small", {
+      device,
+      dtype: device === "webgpu" ? "fp32" : "q8",
+      progress_callback: (item: { status?: string; file?: string; progress?: number }) => {
+        if (item.status === "progress" && item.file) {
+          onProgress?.(`Descargando Whisper small: ${item.file}… ${Math.round(item.progress ?? 0)}%`);
+        }
+      },
+    });
+  } catch {
+    onProgress?.("No pude cargar Whisper small en el navegador. Voy a usar Whisper base y te lo indico al terminar.");
+    transcriber = await pipeline("automatic-speech-recognition", "Xenova/whisper-base", {
+      device,
+      dtype: device === "webgpu" ? "fp32" : "q8",
+      progress_callback: (item: { status?: string; file?: string; progress?: number }) => {
+        if (item.status === "progress" && item.file) {
+          onProgress?.(`Descargando Whisper base: ${item.file}… ${Math.round(item.progress ?? 0)}%`);
+        }
+      },
+    });
+    engine = "whisper-base-navegador";
+  }
 
   onProgress?.("Leyendo el audio del video…");
   const response = await fetch(mediaUrl);
@@ -70,12 +86,12 @@ export async function transcribeInBrowser(
     const start = Number(chunk.timestamp?.[0] ?? 0);
     const end = Number(chunk.timestamp?.[1] ?? start + 0.4);
     if (!text) continue;
-    words.push({ text, start, end: Math.max(end, start + 0.04) });
+    words.push({ text, start: roundTime(start), end: roundTime(Math.max(end, start + 0.04)) });
   }
   const cues = words.length > 0 ? groupWords(words) : [];
   return {
     cues,
     text: String(result.text ?? "").trim(),
-    engine: "whisper-base-navegador",
+    engine,
   };
 }
