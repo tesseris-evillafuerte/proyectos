@@ -1,0 +1,12 @@
+node_modules/
+.python-packages/
+.next/
+.pglite/
+data/
+.env
+.env.*
+*.log
+.DS_Store
+public/__cursor/assets/
+tsconfig.tsbuildinfo
+
