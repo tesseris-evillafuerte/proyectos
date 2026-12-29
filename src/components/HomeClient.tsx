@@ -61,8 +61,6 @@ export function HomeClient() {
   function chooseFile(file: File) {
     setError("");
     setPendingFile(file);
-    setGenerateSubtitles(true);
-    setGenerateClips(true);
   }
 
   async function uploadFile(file: File) {
@@ -166,35 +164,37 @@ export function HomeClient() {
                 />
               </label>
             </div>
-            {pendingFile ? (
-              <div className="upload-options">
-                <p className="muted">Archivo: {pendingFile.name}</p>
-                <label className="row">
-                  <input
-                    type="checkbox"
-                    checked={generateSubtitles}
-                    disabled={busy}
-                    onChange={(e) => setGenerateSubtitles(e.target.checked)}
-                  />
-                  Generar subtítulos
-                </label>
-                <label className="row">
-                  <input
-                    type="checkbox"
-                    checked={generateClips}
-                    disabled={busy}
-                    onChange={(e) => setGenerateClips(e.target.checked)}
-                  />
-                  Generar clips
-                </label>
-                <p className="note">
-                  Los subtítulos quedan para editarlos. Los clips se cortan en los silencios de la voz, de máximo 30 segundos, sin partir una frase.
-                </p>
-                <button className="btn" disabled={busy} onClick={() => void uploadFile(pendingFile)}>
-                  Subir video
-                </button>
-              </div>
-            ) : null}
+            <div className="upload-options">
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={generateSubtitles}
+                  disabled={busy}
+                  onChange={(e) => setGenerateSubtitles(e.target.checked)}
+                />
+                Generar subtítulos
+              </label>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={generateClips}
+                  disabled={busy}
+                  onChange={(e) => setGenerateClips(e.target.checked)}
+                />
+                Generar clips
+              </label>
+              <p className="note">
+                Los subtítulos quedan para editarlos. Los clips se cortan en los silencios de la voz, de máximo 30 segundos, sin partir una frase.
+              </p>
+              {pendingFile ? (
+                <>
+                  <p className="muted">Archivo: {pendingFile.name}</p>
+                  <button className="btn" disabled={busy} onClick={() => void uploadFile(pendingFile)}>
+                    Subir video
+                  </button>
+                </>
+              ) : null}
+            </div>
             {busy ? (
               <>
                 <div className="progress"><span style={{ width: `${progress}%` }} /></div>
