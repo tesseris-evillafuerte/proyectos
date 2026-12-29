@@ -21,6 +21,16 @@ export type TranscriptResult = {
 const MODEL = "small";
 const STEP_TIMEOUT_MS = 55_000;
 
+function pythonEnv(extra: Record<string, string> = {}) {
+  const packages = path.join(process.cwd(), ".python-packages");
+  const current = process.env.PYTHONPATH?.trim();
+  return {
+    ...process.env,
+    ...extra,
+    PYTHONPATH: current ? `${packages}${path.delimiter}${current}` : packages,
+  };
+}
+
 type TranscriptProject = ProjectRow & {
   transcript_lock?: string | null;
   transcript_lock_until?: string | Date | null;
@@ -83,7 +93,7 @@ function startWorker(): WorkerState {
   const script = path.join(process.cwd(), "scripts", "whisper_worker.py");
   const child = spawn("python3", [script, MODEL], {
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, WHISPER_MODEL: MODEL, PYTHONUNBUFFERED: "1" },
+    env: pythonEnv({ WHISPER_MODEL: MODEL, PYTHONUNBUFFERED: "1" }),
   });
   let stdout = "";
   const ready = new Promise<void>((resolve, reject) => {
@@ -171,7 +181,7 @@ function transcribeOnce(audioPath: string, language: string, vad: boolean): Prom
   return new Promise((resolve, reject) => {
     const child = spawn("python3", [script, audioPath, language || "es", MODEL, vad ? "vad" : "novad"], {
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, WHISPER_MODEL: MODEL },
+      env: pythonEnv({ WHISPER_MODEL: MODEL }),
     });
     let stdout = "";
     let stderr = "";
