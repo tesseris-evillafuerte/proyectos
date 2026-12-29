@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { finishLoadJob, type LoadProject } from "../lib/finish-load";
+import { readApiJson } from "../lib/read-api";
+import { LoadBars } from "./LoadBars";
 
 type Project = {
   id: string;
@@ -26,14 +29,18 @@ export function HomeClient() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("Tú");
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState("");
+  const [showLoad, setShowLoad] = useState(false);
   const [error, setError] = useState("");
   const [drag, setDrag] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [generateSubtitles, setGenerateSubtitles] = useState(true);
   const [generateClips, setGenerateClips] = useState(true);
+  const [readProgress, setReadProgress] = useState(0);
+  const [transcriptProgress, setTranscriptProgress] = useState<number | null>(0);
+  const [transcriptLabel, setTranscriptLabel] = useState("");
+  const [clipStatus, setClipStatus] = useState("");
 
   async function refresh() {
     const [me, list] = await Promise.all([
@@ -66,7 +73,11 @@ export function HomeClient() {
   async function uploadFile(file: File) {
     setError("");
     setBusy(true);
-    setProgress(0);
+    setShowLoad(true);
+    setReadProgress(0);
+    setTranscriptProgress(generateSubtitles ? 0 : null);
+    setTranscriptLabel(generateSubtitles ? "Esperando la lectura del video…" : "No se pidió");
+    setClipStatus(generateClips ? "Los clips se arman cuando termine la lectura." : "");
     setStatus("Subiendo el video…");
     try {
       const created = await fetch("/api/projects", {
@@ -98,22 +109,33 @@ export function HomeClient() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Falló la subida.");
         offset += chunk.size;
-        setProgress(Math.round((offset / file.size) * 100));
+        const percent = Math.round((offset / file.size) * 100);
+        setReadProgress(Math.min(90, percent));
       }
 
       setStatus("Leyendo el video…");
+      setReadProgress(95);
       const done = await fetch(`/api/projects/${created.id}/upload`, { method: "POST" });
       const doneData = await done.json();
       if (!done.ok) throw new Error(doneData.error || "No pude leer el video.");
-      setStatus(
-        generateSubtitles || generateClips
-          ? "Video listo. Voy a generar lo que marcaste…"
-          : "Video listo.",
+      setReadProgress(100);
+      setStatus("Video leído.");
+
+      const loaded = await fetch(`/api/projects/${created.id}`);
+      const loadedData = await readApiJson<{ error?: string; project: LoadProject }>(
+        loaded,
+        "No pude abrir el proyecto.",
       );
+      if (!loaded.ok) throw new Error(loadedData.error || "No pude abrir el proyecto.");
+      await finishLoadJob(created.id, loadedData.project, (progress) => {
+        if (progress.read != null) setReadProgress(progress.read);
+        if (progress.transcript !== undefined) setTranscriptProgress(progress.transcript);
+        if (progress.transcriptLabel) setTranscriptLabel(progress.transcriptLabel);
+        if (progress.clipStatus != null) setClipStatus(progress.clipStatus);
+      });
       router.push(`/proyecto/${created.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No pude subir el video.");
-    } finally {
       setBusy(false);
     }
   }
@@ -123,7 +145,7 @@ export function HomeClient() {
       <div className="topbar">
         <div className="brand">
           <h1>Editor de video</h1>
-          <p>Sube un video, revisa los subtítulos y exporta clips cortos. Uso personal.</p>
+          <p>Sube un video. La transcripción y los clips se hacen durante la carga, antes de abrir el editor.</p>
         </div>
         <div className="pill">Hola, {name}</div>
       </div>
@@ -184,7 +206,7 @@ export function HomeClient() {
                 Generar clips
               </label>
               <p className="note">
-                Los subtítulos quedan para editarlos. Los clips se cortan en los silencios de la voz, de máximo 30 segundos, sin partir una frase.
+                Los subtítulos quedan para editarlos. Los clips duran alrededor de 30 segundos, se cortan en los silencios de la voz y no parten una frase si hay un silencio cerca.
               </p>
               {pendingFile ? (
                 <>
@@ -195,13 +217,19 @@ export function HomeClient() {
                 </>
               ) : null}
             </div>
-            {busy ? (
+            {showLoad ? (
               <>
-                <div className="progress"><span style={{ width: `${progress}%` }} /></div>
-                <p className="muted">{status || "Subiendo…"} {progress}%</p>
+                <p className="muted">{status || "Subiendo…"}</p>
+                <LoadBars
+                  read={readProgress}
+                  transcript={transcriptProgress}
+                  transcriptLabel={transcriptLabel}
+                  clipStatus={clipStatus}
+                  error={error}
+                />
               </>
             ) : null}
-            {error ? <p className="error">{error}</p> : null}
+            {error && !showLoad ? <p className="error">{error}</p> : null}
           </div>
           <p className="note" style={{ marginTop: 14 }}>{hint}</p>
         </section>

@@ -15,8 +15,10 @@ import {
   type CanvasPresetId,
   type EditorSettings,
 } from "../lib/editor-settings";
+import { finishLoadJob } from "../lib/finish-load";
 import { readApiJson } from "../lib/read-api";
 import { sortCues } from "../lib/subtitles";
+import { LoadBars } from "./LoadBars";
 
 type Cue = { id?: string; start: number; end: number; text: string };
 type Clip = {
@@ -264,6 +266,13 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const [customWidth, setCustomWidth] = useState(1280);
   const [customHeight, setCustomHeight] = useState(720);
   const [cropMode, setCropMode] = useState(false);
+  const [preparing, setPreparing] = useState(true);
+  const [loadRead, setLoadRead] = useState(0);
+  const [loadTranscript, setLoadTranscript] = useState<number | null>(0);
+  const [loadTranscriptLabel, setLoadTranscriptLabel] = useState("Revisando la carga…");
+  const [loadClipStatus, setLoadClipStatus] = useState("");
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [loadBlocked, setLoadBlocked] = useState(false);
   const autoJobStarted = useRef(false);
 
   async function load() {
@@ -294,15 +303,37 @@ export function EditorClient({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     load()
-      .then((loaded) => {
+      .then(async (loaded) => {
         const autoPending =
           loaded.project?.autoJobStatus === "pending" || loaded.project?.autoJobStatus === "clips";
-        if (autoPending) {
+        if (autoPending && loaded.project) {
           if (autoJobStarted.current) return;
           autoJobStarted.current = true;
-          void continueAutoJob(loaded.project);
+          setPreparing(true);
+          setLoadRead(100);
+          setLoadTranscript(loaded.project.generateSubtitles ? 0 : null);
+          setLoadTranscriptLabel(loaded.project.generateSubtitles ? "Transcribiendo…" : "No se pidió");
+          try {
+            await finishLoadJob(projectId, loaded.project, (progress) => {
+              if (progress.read != null) setLoadRead(progress.read);
+              if (progress.transcript !== undefined) setLoadTranscript(progress.transcript);
+              if (progress.transcriptLabel) setLoadTranscriptLabel(progress.transcriptLabel);
+              if (progress.clipStatus != null) setLoadClipStatus(progress.clipStatus);
+            });
+            const fresh = await load();
+            const ordered = [...fresh.clips].sort((a, b) => a.start - b.start);
+            if (ordered[0]) setSelectedClipId(ordered[0].id);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "No pude terminar la carga.");
+            setLoadBlocked(true);
+          } finally {
+            setPreparing(false);
+          }
           return;
         }
+        const ordered = [...loaded.clips].sort((a, b) => a.start - b.start);
+        if (loaded.project?.generateClips && ordered[0]) setSelectedClipId(ordered[0].id);
+        setPreparing(false);
         if (loaded.clips.some((clip) => clip.status === "running")) {
           void watchRunningClips();
         }
@@ -310,8 +341,22 @@ export function EditorClient({ projectId }: { projectId: string }) {
           void transcribe(true);
         }
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Error al cargar."));
+      .catch((err) => {
+        setPreparing(false);
+        setError(err instanceof Error ? err.message : "Error al cargar.");
+      });
   }, [projectId]);
+
+  useEffect(() => {
+    if (!project?.generateClips || !selectedClipId) return;
+    const clip = clips.find((item) => item.id === selectedClipId);
+    if (!clip) return;
+    setStart(roundTime(clip.start));
+    setEnd(roundTime(clip.end));
+    setTime(clip.start);
+    const video = videoRef.current;
+    if (video) video.currentTime = clip.start;
+  }, [project?.generateClips, selectedClipId]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -695,66 +740,6 @@ export function EditorClient({ projectId }: { projectId: string }) {
     return ok;
   }
 
-  async function continueAutoJob(loaded: Project) {
-    setError("");
-    try {
-      if (loaded.generateSubtitles && loaded.transcriptStatus !== "ready") {
-        setSaved("Generando subtítulos…");
-        const transcribed = await transcribe(loaded.transcriptStatus === "running");
-        if (!transcribed) {
-          setSaved("No pude generar los subtítulos. Sigo con los clips usando los silencios de la voz.");
-        }
-      }
-      if (loaded.generateClips) {
-        setBusy("clip");
-        setClipNotice("Partiendo el video en clips por los silencios de la voz…");
-        const response = await fetch(`/api/projects/${projectId}/auto-clips`, { method: "POST" });
-        const data = await readApiJson<{
-          error?: string;
-          project?: Project;
-          clips?: Clip[];
-          note?: string | null;
-        }>(response, "No pude partir el video en clips.");
-        if (!response.ok) throw new Error(data.error || "No pude partir el video en clips.");
-        if (data.project) setProject(data.project);
-        if (data.clips) setClips(data.clips);
-        if (data.note) setSaved(data.note);
-        const pending = (data.clips ?? []).filter((clip) => clip.status === "running");
-        for (const [index, clip] of pending.entries()) {
-          setClipNotice(`Exportando clip ${index + 1} de ${pending.length}…`);
-          await waitForClip(clip.id);
-        }
-        await refreshClips();
-        const note = data.note
-          ? `${data.note} Los clips quedaron guardados en este proyecto.`
-          : "Los clips quedaron guardados en este proyecto. Puedes descargarlos desde la lista.";
-        await fetch(`/api/projects/${projectId}/auto-job`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ status: "done", note }),
-        });
-        setClipNotice(note);
-        setSaved(note);
-      } else {
-        await fetch(`/api/projects/${projectId}/auto-job`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ status: "done" }),
-        });
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "No pude terminar la carga.";
-      setError(message);
-      await fetch(`/api/projects/${projectId}/auto-job`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status: "error", note: message }),
-      }).catch(() => undefined);
-    } finally {
-      setBusy("");
-    }
-  }
-
   async function saveCues(next = cues) {
     setBusy("save");
     setError("");
@@ -1053,18 +1038,52 @@ export function EditorClient({ projectId }: { projectId: string }) {
     }
   }
 
-  if (!project) {
+  if (preparing || loadBlocked || !project) {
     return (
       <main className="shell">
-        <p className="muted">{error || "Cargando proyecto…"}</p>
+        <div className="topbar">
+          <div className="brand">
+            <p><a href="/">← Tus proyectos</a></p>
+            <h1>Cargando el video</h1>
+            <p>La lectura, la transcripción y los clips terminan aquí, antes de abrir el editor.</p>
+          </div>
+        </div>
+        <section className="card">
+          <LoadBars
+            read={loadRead}
+            transcript={loadTranscript}
+            transcriptLabel={loadTranscriptLabel}
+            clipStatus={loadClipStatus}
+            error={error}
+          />
+        </section>
       </main>
     );
   }
 
   const overlayUrl = project.hasOverlay ? `/api/projects/${projectId}/overlay?v=${overlayStamp}` : "";
+  const clipMode = Boolean(project.generateClips);
+  const orderedClips = [...clips].sort((a, b) => a.start - b.start || a.end - b.end);
+  const selectedClip = orderedClips.find((clip) => clip.id === selectedClipId) ?? orderedClips[0] ?? null;
+  const timelineMin = clipMode && selectedClip ? selectedClip.start : 0;
+  const timelineMax = clipMode && selectedClip ? selectedClip.end : project.durationSec || 0;
+
+  function selectClip(clip: Clip) {
+    setSelectedClipId(clip.id);
+    setStart(roundTime(clip.start));
+    setEnd(roundTime(clip.end));
+    setTime(clip.start);
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.currentTime = clip.start;
+      setPlaying(false);
+    }
+    overlayVideoRef.current?.pause();
+  }
 
   return (
-    <main className="shell">
+    <main className={clipMode ? "shell wide" : "shell"}>
       <div className="topbar">
         <div className="brand">
           <p><a href="/">← Tus proyectos</a></p>
@@ -1085,6 +1104,28 @@ export function EditorClient({ projectId }: { projectId: string }) {
       {project.autoJobNote ? <p className="note">{project.autoJobNote}</p> : null}
       <p className="ok status-line">{saved || "\u00a0"}</p>
 
+      <div className={clipMode ? "clip-workspace" : undefined}>
+      {clipMode ? (
+        <aside className="card">
+          <h2>Clips</h2>
+          <p className="note">Elige un clip. A la derecha puedes editar su tamaño, fuente, subtítulos, lienzo y recorte.</p>
+          {orderedClips.length === 0 ? <p className="muted">Todavía no hay clips en este proyecto.</p> : null}
+          {orderedClips.map((clip) => (
+            <div key={clip.id} className={`clip-pick${selectedClip?.id === clip.id ? " active" : ""}`}>
+              <button type="button" className="clip-choose" onClick={() => selectClip(clip)}>
+                <strong>{clip.title}</strong>
+                <div className="muted">
+                  {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} · {clipStatusLabel(clip.status)}
+                </div>
+              </button>
+              {clip.status === "ready" ? (
+                <a className="btn secondary" href={`/api/clips/${clip.id}/media?download=1`}>Descargar</a>
+              ) : null}
+              {clip.error ? <div className="error">{clip.error}</div> : null}
+            </div>
+          ))}
+        </aside>
+      ) : null}
       <div className="editor">
         <section className="card">
           <div className="stage-shell">
@@ -1119,8 +1160,30 @@ export function EditorClient({ projectId }: { projectId: string }) {
                   if (video.videoWidth && video.videoHeight) {
                     setSourceSize({ width: video.videoWidth, height: video.videoHeight });
                   }
+                  if (clipMode && selectedClip) {
+                    video.currentTime = selectedClip.start;
+                    setTime(selectedClip.start);
+                    setStart(roundTime(selectedClip.start));
+                    setEnd(roundTime(selectedClip.end));
+                  }
                 }}
-                onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+                onTimeUpdate={(e) => {
+                  const video = e.currentTarget;
+                  if (clipMode && selectedClip) {
+                    if (video.currentTime < selectedClip.start) {
+                      video.currentTime = selectedClip.start;
+                    }
+                    if (video.currentTime >= selectedClip.end) {
+                      video.pause();
+                      video.currentTime = selectedClip.end;
+                      overlayVideoRef.current?.pause();
+                      setPlaying(false);
+                      setTime(selectedClip.end);
+                      return;
+                    }
+                  }
+                  setTime(video.currentTime);
+                }}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
                 style={
@@ -1269,10 +1332,10 @@ export function EditorClient({ projectId }: { projectId: string }) {
           <div className="timeline">
             <input
               type="range"
-              min={0}
-              max={project.durationSec || 0}
+              min={timelineMin}
+              max={timelineMax}
               step={0.1}
-              value={time}
+              value={Math.min(timelineMax, Math.max(timelineMin, time))}
               onChange={(e) => {
                 const next = Number(e.target.value);
                 setTime(next);
@@ -1281,7 +1344,11 @@ export function EditorClient({ projectId }: { projectId: string }) {
             />
             <div className="row" style={{ justifyContent: "space-between" }}>
               <span className="muted">{fmt(time)} s</span>
-              <span className="muted">Duración {fmt(project.durationSec || 0)} s</span>
+              <span className="muted">
+                {clipMode && selectedClip
+                  ? `Clip ${fmt(selectedClip.start)}–${fmt(selectedClip.end)} s`
+                  : `Duración ${fmt(project.durationSec || 0)} s`}
+              </span>
             </div>
           </div>
 
@@ -1394,23 +1461,27 @@ export function EditorClient({ projectId }: { projectId: string }) {
               {busy === "clip" ? <p className="ok">{clipNotice || "Exportando el clip…"}</p> : null}
               {clipError ? <p className="error">{clipError}</p> : null}
               {clipNotice && busy !== "clip" ? <p className="ok">{clipNotice}</p> : null}
-              {clips.length === 0 ? <p className="muted">Todavía no exportaste clips.</p> : null}
-              {clips.map((clip) => (
-                <div className="clip-item" key={clip.id}>
-                  <div>
-                    <strong>{clip.title}</strong>
-                    <div className="muted">
-                      {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} ·{" "}
-                      {clipStatusLabel(clip.status)}
+              {clipMode ? null : (
+                <>
+                  {clips.length === 0 ? <p className="muted">Todavía no exportaste clips.</p> : null}
+                  {clips.map((clip) => (
+                    <div className="clip-item" key={clip.id}>
+                      <div>
+                        <strong>{clip.title}</strong>
+                        <div className="muted">
+                          {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} ·{" "}
+                          {clipStatusLabel(clip.status)}
+                        </div>
+                        {clip.status === "ready" ? <div className="muted">{clipLocationText(clip.title)}</div> : null}
+                        {clip.error ? <div className="error">{clip.error}</div> : null}
+                      </div>
+                      {clip.status === "ready" ? (
+                        <a className="btn secondary" href={`/api/clips/${clip.id}/media?download=1`}>Descargar</a>
+                      ) : null}
                     </div>
-                    {clip.status === "ready" ? <div className="muted">{clipLocationText(clip.title)}</div> : null}
-                    {clip.error ? <div className="error">{clip.error}</div> : null}
-                  </div>
-                  {clip.status === "ready" ? (
-                    <a className="btn secondary" href={`/api/clips/${clip.id}/media?download=1`}>Descargar</a>
-                  ) : null}
-                </div>
-              ))}
+                  ))}
+                </>
+              )}
             </div>
           </div>
         </section>
@@ -1486,6 +1557,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
             </button>
           </div>
         </section>
+      </div>
       </div>
     </main>
   );
