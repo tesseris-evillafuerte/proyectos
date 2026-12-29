@@ -572,6 +572,13 @@ export function EditorClient({ projectId }: { projectId: string }) {
       setSaved("Clip exportado.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No pude exportar el clip.");
+      try {
+        const fresh = await fetch(`/api/projects/${projectId}`);
+        const freshData = await readApiJson<{ clips?: Clip[] }>(fresh, "No pude actualizar los clips.");
+        if (fresh.ok) setClips(freshData.clips ?? []);
+      } catch {
+        // Keep the export error on screen even if the list cannot refresh.
+      }
     } finally {
       setBusy("");
     }

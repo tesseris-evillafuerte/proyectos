@@ -68,13 +68,12 @@ export async function POST(request: Request, ctx: Ctx) {
     const source = await readMediaObject(project.source_object_id, identity.sub);
     await writeFile(inputPath, source);
     const settings = parseEditorSettings(project.editor_settings);
-    let sourceWidth = Number(project.width ?? 0);
-    let sourceHeight = Number(project.height ?? 0);
-    if (sourceWidth < 2 || sourceHeight < 2) {
-      const probe = await probeMedia(inputPath);
-      sourceWidth = probe.width ?? 1280;
-      sourceHeight = probe.height ?? 720;
-    }
+    // Always re-probe: phone/WhatsApp files often store landscape pixels plus a
+    // rotation matrix. ffmpeg autorotates on decode, so crop must use the
+    // display size the editor preview already shows.
+    const probe = await probeMedia(inputPath);
+    const sourceWidth = probe.width || Number(project.width ?? 0) || 1280;
+    const sourceHeight = probe.height || Number(project.height ?? 0) || 720;
     let overlayFile: string | null = null;
     if (project.overlay_object_id) {
       const overlay = await readMediaObject(project.overlay_object_id, identity.sub);
@@ -144,13 +143,20 @@ export async function POST(request: Request, ctx: Ctx) {
     if (!clip) return errorJson("El clip se exportó, pero no pude leerlo.", 500);
     return json({ clip: publicClip(clip), clips: clips.map(publicClip) });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "No pude exportar el clip.";
+    const raw = error instanceof Error ? error.message : "No pude exportar el clip.";
+    const message = raw
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(-3)
+      .join(" ")
+      .slice(0, 280);
     if (clipId) {
       await sql("update clips set status = 'error', error = $1 where id = $2", [message.slice(0, 500), clipId]).catch(
         () => undefined,
       );
     }
-    return errorJson(`No pude exportar el clip. ${message}`.slice(0, 400), 500);
+    return errorJson(`No pude exportar el clip. ${message || "Inténtalo de nuevo."}`.slice(0, 400), 500);
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }

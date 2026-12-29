@@ -75,26 +75,54 @@ export type ProbeInfo = {
   height: number | null;
 };
 
+type ProbeStream = {
+  codec_type?: string;
+  width?: number;
+  height?: number;
+  tags?: { rotate?: string };
+  side_data_list?: Array<{ rotation?: number | string }>;
+};
+
+function streamRotation(stream: ProbeStream | undefined): number {
+  if (!stream) return 0;
+  const side = stream.side_data_list?.find((item) => item.rotation != null);
+  if (side?.rotation != null && Number.isFinite(Number(side.rotation))) {
+    return Number(side.rotation);
+  }
+  const tagged = Number(stream.tags?.rotate ?? 0);
+  return Number.isFinite(tagged) ? tagged : 0;
+}
+
+function displaySize(width: number | null, height: number | null, rotation: number) {
+  if (!width || !height) return { width, height };
+  const turn = ((Math.round(rotation) % 360) + 360) % 360;
+  if (turn === 90 || turn === 270) return { width: height, height: width };
+  return { width, height };
+}
+
 export async function probeMedia(filePath: string): Promise<ProbeInfo> {
   const bin = await ffprobePath();
   const { stdout } = await runCommand(bin, [
     "-v",
     "error",
-    "-show_entries",
-    "format=duration:stream=width,height,codec_type",
+    "-show_streams",
+    "-show_format",
     "-of",
     "json",
     filePath,
   ]);
   const parsed = JSON.parse(stdout) as {
     format?: { duration?: string };
-    streams?: Array<{ codec_type?: string; width?: number; height?: number }>;
+    streams?: ProbeStream[];
   };
   const video = parsed.streams?.find((s) => s.codec_type === "video");
+  const codedWidth = video?.width ?? null;
+  const codedHeight = video?.height ?? null;
+  const size = displaySize(codedWidth, codedHeight, streamRotation(video));
   return {
     duration: Number(parsed.format?.duration ?? 0),
-    width: video?.width ?? null,
-    height: video?.height ?? null,
+    width: size.width,
+    height: size.height,
   };
 }
 
