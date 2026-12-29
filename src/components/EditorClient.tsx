@@ -109,6 +109,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayVideoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const clipListRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [cues, setCues] = useState<Cue[]>([]);
@@ -123,6 +124,8 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
+  const [clipNotice, setClipNotice] = useState("");
+  const [clipError, setClipError] = useState("");
   const [sourceSize, setSourceSize] = useState({ width: 1280, height: 720 });
   const [overlayStamp, setOverlayStamp] = useState(0);
   const [stageHeight, setStageHeight] = useState(360);
@@ -552,30 +555,70 @@ export function EditorClient({ projectId }: { projectId: string }) {
     }
   }
 
+  async function refreshClips() {
+    const fresh = await fetch(`/api/projects/${projectId}`);
+    const freshData = await readApiJson<{ error?: string; clips?: Clip[] }>(fresh, "No pude actualizar los clips.");
+    if (!fresh.ok) throw new Error(freshData.error || "No pude actualizar los clips.");
+    const next = freshData.clips ?? [];
+    setClips(next);
+    return next;
+  }
+
+  function showClipResult(kind: "ok" | "error", message: string) {
+    if (kind === "ok") {
+      setClipError("");
+      setClipNotice(message);
+      setSaved(message);
+      setError("");
+    } else {
+      setClipNotice("");
+      setClipError(message);
+      setError(message);
+      setSaved("");
+    }
+    requestAnimationFrame(() => {
+      clipListRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+
   async function exportClip() {
     setBusy("clip");
     setError("");
     setSaved("");
+    setClipError("");
+    setClipNotice("Exportando el clip…");
     try {
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+        throw new Error("Marca un inicio y un fin válidos.");
+      }
       await persist(cues, currentSettings());
       const response = await fetch(`/api/projects/${projectId}/clips`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ start, end, burnSubtitles: burn }),
       });
-      const data = await readApiJson<{ error?: string; clips?: Clip[] }>(
+      const data = await readApiJson<{ error?: string; clip?: Clip; clips?: Clip[] }>(
         response,
         "No pude exportar el clip. Recarga la página e inténtalo de nuevo.",
       );
       if (!response.ok) throw new Error(data.error || "No pude exportar el clip.");
-      setClips(data.clips ?? []);
-      setSaved("Clip exportado.");
+      let nextClips = data.clips ?? [];
+      const created = data.clip ?? nextClips[0];
+      if (!created || created.status !== "ready" || !nextClips.some((clip) => clip.id === created.id)) {
+        nextClips = await refreshClips();
+      } else {
+        setClips(nextClips);
+      }
+      const ready = nextClips.find((clip) => clip.id === created?.id && clip.status === "ready");
+      if (!ready) {
+        throw new Error("El clip no quedó en la lista. Inténtalo de nuevo.");
+      }
+      showClipResult("ok", "Clip exportado. Ya puedes descargarlo en la lista.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No pude exportar el clip.");
+      const message = err instanceof Error ? err.message : "No pude exportar el clip.";
+      showClipResult("error", message);
       try {
-        const fresh = await fetch(`/api/projects/${projectId}`);
-        const freshData = await readApiJson<{ clips?: Clip[] }>(fresh, "No pude actualizar los clips.");
-        if (fresh.ok) setClips(freshData.clips ?? []);
+        await refreshClips();
       } catch {
         // Keep the export error on screen even if the list cannot refresh.
       }
@@ -937,14 +980,18 @@ export function EditorClient({ projectId }: { projectId: string }) {
                 {busy === "clip" ? "Exportando…" : "Exportar clip"}
               </button>
             </div>
-            <div style={{ marginTop: 16 }}>
+            <div ref={clipListRef} style={{ marginTop: 16 }}>
+              {busy === "clip" ? <p className="ok">Exportando el clip…</p> : null}
+              {clipError ? <p className="error">{clipError}</p> : null}
+              {clipNotice && busy !== "clip" ? <p className="ok">{clipNotice}</p> : null}
               {clips.length === 0 ? <p className="muted">Todavía no exportaste clips.</p> : null}
               {clips.map((clip) => (
                 <div className="clip-item" key={clip.id}>
                   <div>
                     <strong>{clip.title}</strong>
                     <div className="muted">
-                      {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} · {clip.status}
+                      {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} ·{" "}
+                      {clip.status === "ready" ? "listo" : clip.status === "error" ? "error" : clip.status}
                     </div>
                     {clip.error ? <div className="error">{clip.error}</div> : null}
                   </div>

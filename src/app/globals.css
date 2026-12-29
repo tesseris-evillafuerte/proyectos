@@ -199,6 +199,7 @@ video { width: 100%; background: black; border-radius: 14px; max-height: 62vh; }
 .cue .times { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; }
 .cue input { width: 100%; background: #121824; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 .clip-item { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.clip-item .btn { flex-shrink: 0; }
 .field { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .field input, .field select { background: #121824; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .progress { height: 8px; background: #2a3446; border-radius: 99px; overflow: hidden; margin-top: 10px; }
