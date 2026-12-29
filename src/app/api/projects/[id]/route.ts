@@ -4,6 +4,7 @@ import { errorJson, json } from "../../../../lib/http";
 import { parseEditorSettings } from "../../../../lib/editor-settings";
 import { deleteClipExportParts, recoverRunningClips } from "../../../../lib/export-clip";
 import { MAX_CUE_CHARS, MAX_CUES } from "../../../../lib/limits";
+import { sortCues } from "../../../../lib/subtitles";
 import { newId } from "../../../../lib/ids";
 import { deleteMediaObject } from "../../../../lib/media-store";
 import {
@@ -96,8 +97,9 @@ export async function PATCH(request: Request, ctx: Ctx) {
       }
       cleaned.push({ start, end, text });
     }
+    const ordered = sortCues(cleaned);
     await sql("delete from cues where project_id = $1", [id]);
-    for (const [index, cue] of cleaned.entries()) {
+    for (const [index, cue] of ordered.entries()) {
       await sql(
         "insert into cues (id, project_id, start_sec, end_sec, text, sort_order) values ($1, $2, $3, $4, $5, $6)",
         [newId(), id, cue.start, cue.end, cue.text, index],

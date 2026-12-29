@@ -6,6 +6,13 @@ export function roundTime(value: number) {
   return Math.round(value * 100) / 100;
 }
 
+export function sortCues<T extends { start: number; end: number }>(cues: T[]): T[] {
+  return cues
+    .map((cue, index) => ({ cue, index }))
+    .sort((a, b) => a.cue.start - b.cue.start || a.cue.end - b.cue.end || a.index - b.index)
+    .map((item) => item.cue);
+}
+
 const MAX_CHARS = 42;
 const MAX_DUR = 5.2;
 const MIN_DUR = 0.8;
@@ -28,7 +35,8 @@ export function groupWords(words: Word[]): Cue[] {
     current = [];
   };
 
-  for (const word of words) {
+  const ordered = [...words].sort((a, b) => a.start - b.start || a.end - b.end);
+  for (const word of ordered) {
     if (!word.text.trim()) continue;
     if (current.length === 0) {
       current.push(word);
@@ -44,7 +52,7 @@ export function groupWords(words: Word[]): Cue[] {
     current.push(word);
   }
   flush();
-  return cues;
+  return sortCues(cues);
 }
 
 export function cuesFromPlainText(text: string, duration: number): Cue[] {
@@ -71,7 +79,7 @@ function stamp(seconds: number, comma: boolean): string {
 }
 
 export function toSrt(cues: Cue[], shift = 0): string {
-  return cues
+  return sortCues(cues)
     .map((cue, i) => {
       const start = Math.max(0, cue.start - shift);
       const end = Math.max(start + 0.04, cue.end - shift);

@@ -8,7 +8,7 @@ import { newId } from "./ids";
 import { deleteMediaObject, readMediaObject, replaceMediaBytes } from "./media-store";
 import { getOwnedProject, type ProjectRow } from "./projects";
 import { nextSpeechWindow, sliceWav, wavDuration } from "./speech-windows";
-import { groupWords, roundTime, type Word } from "./subtitles";
+import { groupWords, roundTime, sortCues, type Word } from "./subtitles";
 
 export type TranscriptResult = {
   text: string;
@@ -347,7 +347,7 @@ export async function advanceTranscription(projectId: string, owner: string) {
 }
 
 async function finishTranscription(project: TranscriptProject, owner: string, words: Word[], duration: number) {
-  const cues = words.length > 0 ? groupWords(words) : [];
+  const cues = words.length > 0 ? sortCues(groupWords(words)) : [];
   await sql("delete from cues where project_id = $1", [project.id]);
   for (const [index, cue] of cues.entries()) {
     await sql(

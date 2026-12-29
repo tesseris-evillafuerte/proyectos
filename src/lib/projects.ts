@@ -76,7 +76,7 @@ export async function listProjects(owner: string): Promise<ProjectRow[]> {
 
 export async function listCues(projectId: string): Promise<CueRow[]> {
   return sql<CueRow>(
-    "select * from cues where project_id = $1 order by sort_order asc, start_sec asc",
+    "select * from cues where project_id = $1 order by start_sec asc, end_sec asc, sort_order asc",
     [projectId],
   );
 }

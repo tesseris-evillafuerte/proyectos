@@ -16,6 +16,7 @@ import {
   type EditorSettings,
 } from "../lib/editor-settings";
 import { readApiJson } from "../lib/read-api";
+import { sortCues } from "../lib/subtitles";
 
 type Cue = { id?: string; start: number; end: number; text: string };
 type Clip = {
@@ -77,6 +78,14 @@ function roundTime(value: number) {
 
 function timeInput(value: number) {
   return roundTime(value).toFixed(2);
+}
+
+function normalizeCues(cues: Cue[]) {
+  return sortCues(cues.map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
+}
+
+function localCueId() {
+  return `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 function parseTimeDraft(raw: string) {
@@ -155,6 +164,11 @@ function TimeField({
         const next = roundTime(parsed);
         setDraft(timeInput(next));
         onCommit(next);
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        e.currentTarget.blur();
       }}
     />
   );
@@ -262,7 +276,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
     }>(response, "No encontré el proyecto.");
     if (!response.ok) throw new Error(data.error || "No encontré el proyecto.");
     setProject(data.project);
-    setCues((data.cues ?? []).map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
+    setCues(normalizeCues(data.cues ?? []));
     setClips(data.clips ?? []);
     const loaded = parseEditorSettings(data.project?.editorSettings);
     settingsRef.current = loaded;
@@ -348,7 +362,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        cues: nextCues.map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })),
+        cues: normalizeCues(nextCues),
         title: project?.title,
         editorSettings: nextSettings,
         transcriptEngine,
@@ -361,7 +375,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
       clips?: Clip[];
     }>(response, "No pude guardar.");
     if (!response.ok) throw new Error(data.error || "No pude guardar.");
-    setCues((data.cues ?? []).map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
+    setCues(normalizeCues(data.cues ?? []));
     setProject(data.project);
     const loaded = parseEditorSettings(data.project?.editorSettings);
     settingsRef.current = loaded;
@@ -663,7 +677,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
           continue;
         }
         if (data.project.transcriptStatus === "ready") {
-          setCues((data.cues ?? []).map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
+          setCues(normalizeCues(data.cues ?? []));
           setSaved(`Transcripción lista con ${label}. Puedes corregir el texto si hace falta.`);
           ok = true;
           return ok;
@@ -996,12 +1010,14 @@ export function EditorClient({ projectId }: { projectId: string }) {
   }
 
   function updateCue(index: number, patch: Partial<Cue>) {
-    setCues((current) =>
-      current.map((cue, i) => {
+    setCues((current) => {
+      const next = current.map((cue, i) => {
         if (i !== index) return cue;
         return { ...cue, ...patch };
-      }),
-    );
+      });
+      if (patch.start !== undefined || patch.end !== undefined) return sortCues(next);
+      return next;
+    });
     setSaved("");
   }
 
@@ -1012,8 +1028,13 @@ export function EditorClient({ projectId }: { projectId: string }) {
       const start = roundTime(previous ? previous.end : time);
       const end = roundTime(following && following.start > start ? following.start : start + 2);
       const next = [...current];
-      next.splice(index, 0, { start, end: Math.max(end, roundTime(start + 0.4)), text: "Nuevo subtítulo" });
-      return next;
+      next.splice(index, 0, {
+        id: localCueId(),
+        start,
+        end: Math.max(end, roundTime(start + 0.4)),
+        text: "Nuevo subtítulo",
+      });
+      return sortCues(next);
     });
     setSaved("");
   }
@@ -1412,11 +1433,11 @@ export function EditorClient({ projectId }: { projectId: string }) {
               ))}
             </select>
           </label>
-          <p className="note">Cada subtítulo va en una sola línea: inicio, fin, texto e icono para quitar. Puedes insertar uno nuevo arriba o entre dos líneas. Pulsa Guardar para que queden al recargar.</p>
+          <p className="note">Cada subtítulo va en una sola línea: inicio, fin, texto e icono para quitar. La lista queda ordenada por el inicio. Puedes insertar uno nuevo arriba o entre dos líneas. Pulsa Guardar para que queden al recargar.</p>
           <div className="cue-list">
             {cues.length === 0 ? <p className="muted">Transcribe el video o inserta un subtítulo a mano.</p> : null}
             {cues.map((cue, index) => (
-              <div key={cue.id ?? `cue-${index}`}>
+              <div key={cue.id ?? `${cue.start}-${cue.end}-${index}`}>
                 {index === 0 ? (
                   <button className="cue-insert" type="button" onClick={() => insertCue(0)}>
                     Insertar aquí

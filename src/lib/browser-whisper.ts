@@ -1,4 +1,4 @@
-import { groupWords, roundTime, type Cue, type Word } from "./subtitles";
+import { groupWords, roundTime, sortCues, type Cue, type Word } from "./subtitles";
 
 type ProgressFn = (message: string) => void;
 
@@ -88,7 +88,7 @@ export async function transcribeInBrowser(
     if (!text) continue;
     words.push({ text, start: roundTime(start), end: roundTime(Math.max(end, start + 0.04)) });
   }
-  const cues = words.length > 0 ? groupWords(words) : [];
+  const cues = words.length > 0 ? sortCues(groupWords(words)) : [];
   return {
     cues,
     text: String(result.text ?? "").trim(),
