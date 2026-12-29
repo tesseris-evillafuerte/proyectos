@@ -233,5 +233,6 @@ export async function cutClip(input: {
     "-shortest",
     input.outputPath,
   );
-  await runCommand(bin, args, 240_000);
+  const timeoutMs = Math.min(600_000, Math.max(240_000, Math.ceil(duration * 4_000)));
+  await runCommand(bin, args, timeoutMs);
 }

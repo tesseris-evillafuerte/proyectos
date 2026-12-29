@@ -49,6 +49,7 @@ export type ClipRow = {
   size_bytes: string | number | null;
   object_id: string | null;
   created_at: string;
+  updated_at?: string;
 };
 
 export async function getOwnedProject(id: string, owner: string): Promise<ProjectRow | null> {

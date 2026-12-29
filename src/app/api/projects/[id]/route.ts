@@ -2,6 +2,7 @@ import { requireIdentity } from "../../../../lib/auth";
 import { sql } from "../../../../lib/db";
 import { errorJson, json } from "../../../../lib/http";
 import { parseEditorSettings } from "../../../../lib/editor-settings";
+import { recoverRunningClips } from "../../../../lib/export-clip";
 import { MAX_CUE_CHARS, MAX_CUES } from "../../../../lib/limits";
 import { newId } from "../../../../lib/ids";
 import { deleteMediaObject } from "../../../../lib/media-store";
@@ -26,6 +27,7 @@ export async function GET(request: Request, ctx: Ctx) {
   const { id } = await ctx.params;
   const project = await getOwnedProject(id, identity.sub);
   if (!project) return errorJson("No encontré ese proyecto.", 404);
+  await recoverRunningClips(id, identity.sub);
   const [cues, clips] = await Promise.all([listCues(id), listClips(id, identity.sub)]);
   return json({
     project: publicProject(project),

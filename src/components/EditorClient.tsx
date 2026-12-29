@@ -165,10 +165,17 @@ export function EditorClient({ projectId }: { projectId: string }) {
     if (data.project?.durationSec) {
       setEnd((current) => (current === 5 ? Math.min(8, data.project.durationSec ?? 8) : current));
     }
+    return data.clips ?? [];
   }
 
   useEffect(() => {
-    load().catch((err) => setError(err instanceof Error ? err.message : "Error al cargar."));
+    load()
+      .then((loaded) => {
+        if (loaded.some((clip) => clip.status === "running")) {
+          void watchRunningClips();
+        }
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Error al cargar."));
   }, [projectId]);
 
   useEffect(() => {
@@ -590,6 +597,74 @@ export function EditorClient({ projectId }: { projectId: string }) {
     });
   }
 
+  function clipStatusLabel(status: string) {
+    if (status === "ready") return "listo";
+    if (status === "error") return "error";
+    if (status === "running") return "exportando";
+    return status;
+  }
+
+  function showClipReady(ready: Clip) {
+    const fileName = clipFileName(ready.title);
+    showClipResult(
+      "ok",
+      `Clip exportado: ${fileName}. Quedó guardado en este proyecto, en la lista de abajo. No se crea al lado del video original. Pulsa Descargar para guardarlo en la carpeta de descargas del navegador.`,
+    );
+  }
+
+  async function waitForClip(clipId: string) {
+    const started = Date.now();
+    const limitMs = 12 * 60 * 1000;
+    while (Date.now() - started < limitMs) {
+      const elapsed = Math.max(1, Math.round((Date.now() - started) / 1000));
+      setClipNotice(
+        `Exportando el clip… ${elapsed} s. Un clip largo con subtítulos puede tardar más de un minuto.`,
+      );
+      const nextClips = await refreshClips();
+      const current = nextClips.find((clip) => clip.id === clipId);
+      if (!current) throw new Error("El clip no quedó en la lista. Inténtalo de nuevo.");
+      if (current.status === "ready") return current;
+      if (current.status === "error") {
+        throw new Error(current.error || "No pude exportar el clip.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw new Error("La exportación está tardando demasiado. Recarga la página para ver si el clip ya quedó listo.");
+  }
+
+  async function watchRunningClips() {
+    setBusy("clip");
+    setClipError("");
+    try {
+      const started = Date.now();
+      const limitMs = 12 * 60 * 1000;
+      const initial = await refreshClips();
+      const watching = new Set(initial.filter((clip) => clip.status === "running").map((clip) => clip.id));
+      while (Date.now() - started < limitMs) {
+        const elapsed = Math.max(1, Math.round((Date.now() - started) / 1000));
+        setClipNotice(`Hay un clip exportándose… ${elapsed} s. Espera a que quede listo.`);
+        const nextClips = await refreshClips();
+        const running = nextClips.filter((clip) => watching.has(clip.id) && clip.status === "running");
+        if (running.length === 0) {
+          const ready = nextClips.find((clip) => watching.has(clip.id) && clip.status === "ready");
+          const failed = nextClips.find((clip) => watching.has(clip.id) && clip.status === "error");
+          if (ready) showClipReady(ready);
+          else if (failed) showClipResult("error", failed.error || "No pude exportar el clip.");
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      showClipResult(
+        "error",
+        "La exportación sigue en curso. Recarga la página para ver si el clip ya quedó listo.",
+      );
+    } catch (err) {
+      showClipResult("error", err instanceof Error ? err.message : "No pude exportar el clip.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function exportClip() {
     setBusy("clip");
     setError("");
@@ -601,32 +676,34 @@ export function EditorClient({ projectId }: { projectId: string }) {
         throw new Error("Marca un inicio y un fin válidos.");
       }
       await persist(cues, currentSettings());
-      const response = await fetch(`/api/projects/${projectId}/clips`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ start, end, burnSubtitles: burn }),
-      });
-      const data = await readApiJson<{ error?: string; clip?: Clip; clips?: Clip[] }>(
-        response,
-        "No pude exportar el clip. Recarga la página e inténtalo de nuevo.",
-      );
-      if (!response.ok) throw new Error(data.error || "No pude exportar el clip.");
-      let nextClips = data.clips ?? [];
-      const created = data.clip ?? nextClips[0];
-      if (!created || created.status !== "ready" || !nextClips.some((clip) => clip.id === created.id)) {
-        nextClips = await refreshClips();
-      } else {
-        setClips(nextClips);
+      let created: Clip | undefined;
+      try {
+        const response = await fetch(`/api/projects/${projectId}/clips`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ start, end, burnSubtitles: burn }),
+        });
+        const data = await readApiJson<{ error?: string; clip?: Clip; clips?: Clip[] }>(
+          response,
+          "No pude exportar el clip. Voy a revisar si quedó en la lista.",
+        );
+        if (!response.ok) throw new Error(data.error || "No pude exportar el clip.");
+        if (data.clips) setClips(data.clips);
+        created = data.clip ?? data.clips?.[0];
+      } catch (err) {
+        const nextClips = await refreshClips();
+        created =
+          nextClips.find((clip) => clip.status === "running") ??
+          nextClips.find(
+            (clip) => Math.abs(clip.start - start) < 0.05 && Math.abs(clip.end - end) < 0.05,
+          );
+        if (!created) {
+          throw err instanceof Error ? err : new Error("No pude exportar el clip.");
+        }
       }
-      const ready = nextClips.find((clip) => clip.id === created?.id && clip.status === "ready");
-      if (!ready) {
-        throw new Error("El clip no quedó en la lista. Inténtalo de nuevo.");
-      }
-      const fileName = clipFileName(ready.title);
-      showClipResult(
-        "ok",
-        `Clip exportado: ${fileName}. Quedó guardado en este proyecto, en la lista de abajo. No se crea al lado del video original. Pulsa Descargar para guardarlo en la carpeta de descargas del navegador.`,
-      );
+      if (!created) throw new Error("El clip no quedó en la lista. Inténtalo de nuevo.");
+      const ready = created.status === "ready" ? created : await waitForClip(created.id);
+      showClipReady(ready);
     } catch (err) {
       const message = err instanceof Error ? err.message : "No pude exportar el clip.";
       showClipResult("error", message);
@@ -995,7 +1072,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
             </div>
             <div ref={clipListRef} style={{ marginTop: 16 }}>
               <p className="note">Los clips quedan guardados en este proyecto. No se crean al lado del video original del celular o la computadora. Descargar guarda el MP4 en la carpeta de descargas del navegador, con el nombre del archivo.</p>
-              {busy === "clip" ? <p className="ok">Exportando el clip…</p> : null}
+              {busy === "clip" ? <p className="ok">{clipNotice || "Exportando el clip…"}</p> : null}
               {clipError ? <p className="error">{clipError}</p> : null}
               {clipNotice && busy !== "clip" ? <p className="ok">{clipNotice}</p> : null}
               {clips.length === 0 ? <p className="muted">Todavía no exportaste clips.</p> : null}
@@ -1005,7 +1082,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
                     <strong>{clip.title}</strong>
                     <div className="muted">
                       {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} ·{" "}
-                      {clip.status === "ready" ? "listo" : clip.status === "error" ? "error" : clip.status}
+                      {clipStatusLabel(clip.status)}
                     </div>
                     {clip.status === "ready" ? <div className="muted">{clipLocationText(clip.title)}</div> : null}
                     {clip.error ? <div className="error">{clip.error}</div> : null}
