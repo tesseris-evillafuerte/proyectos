@@ -61,6 +61,15 @@ function fmt(seconds: number) {
   return seconds.toFixed(1);
 }
 
+function clipFileName(title: string) {
+  return `${title.replace(/[^\w\-]+/g, "_") || "clip"}.mp4`;
+}
+
+function clipLocationText(title: string) {
+  const fileName = clipFileName(title);
+  return `Guardado en este proyecto. No se crea al lado del video original. Descargar guarda ${fileName} en la carpeta de descargas del navegador.`;
+}
+
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
@@ -613,7 +622,11 @@ export function EditorClient({ projectId }: { projectId: string }) {
       if (!ready) {
         throw new Error("El clip no quedó en la lista. Inténtalo de nuevo.");
       }
-      showClipResult("ok", "Clip exportado. Ya puedes descargarlo en la lista.");
+      const fileName = clipFileName(ready.title);
+      showClipResult(
+        "ok",
+        `Clip exportado: ${fileName}. Quedó guardado en este proyecto, en la lista de abajo. No se crea al lado del video original. Pulsa Descargar para guardarlo en la carpeta de descargas del navegador.`,
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : "No pude exportar el clip.";
       showClipResult("error", message);
@@ -981,6 +994,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
               </button>
             </div>
             <div ref={clipListRef} style={{ marginTop: 16 }}>
+              <p className="note">Los clips quedan guardados en este proyecto. No se crean al lado del video original del celular o la computadora. Descargar guarda el MP4 en la carpeta de descargas del navegador, con el nombre del archivo.</p>
               {busy === "clip" ? <p className="ok">Exportando el clip…</p> : null}
               {clipError ? <p className="error">{clipError}</p> : null}
               {clipNotice && busy !== "clip" ? <p className="ok">{clipNotice}</p> : null}
@@ -993,6 +1007,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
                       {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} ·{" "}
                       {clip.status === "ready" ? "listo" : clip.status === "error" ? "error" : clip.status}
                     </div>
+                    {clip.status === "ready" ? <div className="muted">{clipLocationText(clip.title)}</div> : null}
                     {clip.error ? <div className="error">{clip.error}</div> : null}
                   </div>
                   {clip.status === "ready" ? (
