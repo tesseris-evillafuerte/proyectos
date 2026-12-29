@@ -13,6 +13,20 @@ export function sortCues<T extends { start: number; end: number }>(cues: T[]): T
     .map((item) => item.cue);
 }
 
+export function uniqueCues<T extends { start: number; end: number; text: string }>(cues: T[]): T[] {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const cue of sortCues(cues)) {
+    const text = cue.text.trim();
+    if (!text) continue;
+    const key = `${roundTime(cue.start)}|${roundTime(cue.end)}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(cue);
+  }
+  return unique;
+}
+
 const MAX_CHARS = 42;
 const MAX_DUR = 5.2;
 const MIN_DUR = 0.8;

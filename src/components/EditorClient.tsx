@@ -17,7 +17,7 @@ import {
 } from "../lib/editor-settings";
 import { finishLoadJob } from "../lib/finish-load";
 import { readApiJson } from "../lib/read-api";
-import { sortCues } from "../lib/subtitles";
+import { sortCues, uniqueCues } from "../lib/subtitles";
 import { LoadBars } from "./LoadBars";
 
 type Cue = { id?: string; start: number; end: number; text: string };
@@ -83,7 +83,7 @@ function timeInput(value: number) {
 }
 
 function normalizeCues(cues: Cue[]) {
-  return sortCues(cues.map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
+  return uniqueCues(cues.map((cue) => ({ ...cue, start: roundTime(cue.start), end: roundTime(cue.end) })));
 }
 
 function localCueId() {
@@ -292,6 +292,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [loadBlocked, setLoadBlocked] = useState(false);
   const autoJobStarted = useRef(false);
+  const persistQueue = useRef(Promise.resolve());
 
   async function load() {
     const response = await fetch(`/api/projects/${projectId}`);
@@ -420,30 +421,41 @@ export function EditorClient({ projectId }: { projectId: string }) {
     setSaved("");
   }
 
-  async function persist(nextCues = cues, nextSettings = settings, transcriptEngine?: string) {
-    const response = await fetch(`/api/projects/${projectId}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        cues: normalizeCues(nextCues),
-        title: project?.title,
-        editorSettings: nextSettings,
-        transcriptEngine,
-      }),
+  async function persist(
+    nextCues: Cue[] | null = cues,
+    nextSettings = settings,
+    transcriptEngine?: string,
+  ) {
+    const run = persistQueue.current.then(async () => {
+      const response = await fetch(`/api/projects/${projectId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...(nextCues !== null ? { cues: normalizeCues(nextCues) } : {}),
+          title: project?.title,
+          editorSettings: nextSettings,
+          transcriptEngine,
+        }),
+      });
+      const data = await readApiJson<{
+        error?: string;
+        project: Project;
+        cues?: Cue[];
+        clips?: Clip[];
+      }>(response, "No pude guardar.");
+      if (!response.ok) throw new Error(data.error || "No pude guardar.");
+      if (nextCues !== null) setCues(normalizeCues(data.cues ?? []));
+      setProject(data.project);
+      const loaded = parseEditorSettings(data.project?.editorSettings);
+      settingsRef.current = loaded;
+      setSettings(loaded);
+      return data;
     });
-    const data = await readApiJson<{
-      error?: string;
-      project: Project;
-      cues?: Cue[];
-      clips?: Clip[];
-    }>(response, "No pude guardar.");
-    if (!response.ok) throw new Error(data.error || "No pude guardar.");
-    setCues(normalizeCues(data.cues ?? []));
-    setProject(data.project);
-    const loaded = parseEditorSettings(data.project?.editorSettings);
-    settingsRef.current = loaded;
-    setSettings(loaded);
-    return data;
+    persistQueue.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   function currentSettings(): EditorSettings {
@@ -496,7 +508,7 @@ export function EditorClient({ projectId }: { projectId: string }) {
 
   async function saveLayout(next = currentSettings()) {
     try {
-      await persist(cues, next);
+      await persist(null, next);
       setSaved("Lienzo guardado.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No pude guardar el lienzo.");

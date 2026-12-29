@@ -6,7 +6,7 @@ import { sql } from "./db";
 import { extractAudio } from "./ffmpeg";
 import { newId } from "./ids";
 import { deleteMediaObject, readMediaObject, replaceMediaBytes } from "./media-store";
-import { getOwnedProject, type ProjectRow } from "./projects";
+import { getOwnedProject, replaceProjectCues, type ProjectRow } from "./projects";
 import { nextSpeechWindow, sliceWav, wavDuration } from "./speech-windows";
 import { groupWords, roundTime, sortCues, type Word } from "./subtitles";
 
@@ -358,13 +358,10 @@ export async function advanceTranscription(projectId: string, owner: string) {
 
 async function finishTranscription(project: TranscriptProject, owner: string, words: Word[], duration: number) {
   const cues = words.length > 0 ? sortCues(groupWords(words)) : [];
-  await sql("delete from cues where project_id = $1", [project.id]);
-  for (const [index, cue] of cues.entries()) {
-    await sql(
-      "insert into cues (id, project_id, start_sec, end_sec, text, sort_order) values ($1, $2, $3, $4, $5, $6)",
-      [newId(), project.id, roundTime(cue.start), roundTime(cue.end), cue.text.slice(0, 280), index],
-    );
-  }
+  await replaceProjectCues(
+    project.id,
+    cues.map((cue) => ({ start: cue.start, end: cue.end, text: cue.text.slice(0, 280) })),
+  );
   await sql(
     `update projects
      set transcript_status = 'ready', transcript_error = null, language = $1,

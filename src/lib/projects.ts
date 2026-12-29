@@ -1,6 +1,7 @@
-import { sql } from "./db";
+import { sql, withTransaction } from "./db";
 import { parseEditorSettings } from "./editor-settings";
-import { isUuid } from "./ids";
+import { isUuid, newId } from "./ids";
+import { roundTime, uniqueCues } from "./subtitles";
 
 export type ProjectRow = {
   id: string;
@@ -74,11 +75,55 @@ export async function listProjects(owner: string): Promise<ProjectRow[]> {
   );
 }
 
+function cueKey(start: number, end: number, text: string) {
+  return `${roundTime(Number(start))}|${roundTime(Number(end))}|${text.trim()}`;
+}
+
 export async function listCues(projectId: string): Promise<CueRow[]> {
-  return sql<CueRow>(
+  const rows = await sql<CueRow>(
     "select * from cues where project_id = $1 order by start_sec asc, end_sec asc, sort_order asc",
     [projectId],
   );
+  const seen = new Set<string>();
+  const unique: CueRow[] = [];
+  const extras: string[] = [];
+  for (const row of rows) {
+    const key = cueKey(row.start_sec, row.end_sec, row.text);
+    if (seen.has(key)) {
+      extras.push(row.id);
+      continue;
+    }
+    seen.add(key);
+    unique.push(row);
+  }
+  for (const id of extras) {
+    await sql("delete from cues where id = $1 and project_id = $2", [id, projectId]);
+  }
+  return unique;
+}
+
+export async function replaceProjectCues(
+  projectId: string,
+  cues: Array<{ start: number; end: number; text: string }>,
+) {
+  const ordered = uniqueCues(
+    cues.map((cue) => ({
+      start: roundTime(cue.start),
+      end: roundTime(cue.end),
+      text: cue.text.trim(),
+    })),
+  );
+  await withTransaction(async (query) => {
+    await query("select id from projects where id = $1 for update", [projectId]);
+    await query("delete from cues where project_id = $1", [projectId]);
+    for (const [index, cue] of ordered.entries()) {
+      await query(
+        "insert into cues (id, project_id, start_sec, end_sec, text, sort_order) values ($1, $2, $3, $4, $5, $6)",
+        [newId(), projectId, cue.start, cue.end, cue.text, index],
+      );
+    }
+  });
+  return ordered;
 }
 
 export async function listClips(projectId: string, owner: string): Promise<ClipRow[]> {
