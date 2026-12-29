@@ -1,9 +1,14 @@
 export const SUBTITLE_FONTS = [
-  { id: "dejavu-sans", label: "DejaVu Sans", family: "DejaVu Sans", file: "DejaVuSans.ttf" },
-  { id: "dejavu-serif", label: "DejaVu Serif", family: "DejaVu Serif", file: "DejaVuSerif.ttf" },
-  { id: "liberation-sans", label: "Liberation Sans", family: "Liberation Sans", file: "LiberationSans-Regular.ttf" },
-  { id: "liberation-serif", label: "Liberation Serif", family: "Liberation Serif", file: "LiberationSerif-Regular.ttf" },
-  { id: "liberation-mono", label: "Liberation Mono", family: "Liberation Mono", file: "LiberationMono-Regular.ttf" },
+  { id: "dejavu-sans", label: "DejaVu Sans", family: "DejaVu Sans", file: "DejaVuSans.ttf", boldFile: "DejaVuSans-Bold.ttf" },
+  { id: "dejavu-serif", label: "DejaVu Serif", family: "DejaVu Serif", file: "DejaVuSerif.ttf", boldFile: "DejaVuSerif-Bold.ttf" },
+  { id: "liberation-sans", label: "Liberation Sans", family: "Liberation Sans", file: "LiberationSans-Regular.ttf", boldFile: "LiberationSans-Bold.ttf" },
+  { id: "liberation-serif", label: "Liberation Serif", family: "Liberation Serif", file: "LiberationSerif-Regular.ttf", boldFile: "LiberationSerif-Bold.ttf" },
+  { id: "liberation-mono", label: "Liberation Mono", family: "Liberation Mono", file: "LiberationMono-Regular.ttf", boldFile: "LiberationMono-Bold.ttf" },
+  { id: "noto-sans", label: "Noto Sans", family: "Noto Sans", file: "NotoSans-Regular.ttf", boldFile: "NotoSans-Bold.ttf" },
+  { id: "noto-serif", label: "Noto Serif", family: "Noto Serif", file: "NotoSerif-Regular.ttf", boldFile: "NotoSerif-Bold.ttf" },
+  { id: "arimo", label: "Arimo", family: "Arimo", file: "Arimo-Regular.ttf", boldFile: "Arimo-Bold.ttf" },
+  { id: "tinos", label: "Tinos", family: "Tinos", file: "Tinos-Regular.ttf", boldFile: "Tinos-Bold.ttf" },
+  { id: "cousine", label: "Cousine", family: "Cousine", file: "Cousine-Regular.ttf", boldFile: "Cousine-Bold.ttf" },
 ] as const;
 
 export type SubtitleFontId = (typeof SUBTITLE_FONTS)[number]["id"];
@@ -45,6 +50,8 @@ export type EditorSettings = {
   videoH: number;
   subtitleFont: SubtitleFontId;
   subtitleSize: number;
+  subtitleBold: boolean;
+  subtitleColor: string;
   subtitleX: number;
   subtitleY: number;
   subtitleW: number;
@@ -69,6 +76,8 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   videoH: 0,
   subtitleFont: "dejavu-sans",
   subtitleSize: 28,
+  subtitleBold: false,
+  subtitleColor: "#ffffff",
   subtitleX: 0.08,
   subtitleY: 0.74,
   subtitleW: 0.84,
@@ -145,6 +154,10 @@ export function parseEditorSettings(raw: unknown): EditorSettings {
     videoH: hasVideoBox ? clamp(videoH, MIN_VIDEO_SIZE, MAX_VIDEO_SIZE) : 0,
     subtitleFont: font,
     subtitleSize: Math.round(clamp(Number(data.subtitleSize ?? 28), 14, 120)),
+    subtitleBold: Boolean(data.subtitleBold),
+    subtitleColor: /^#[0-9a-fA-F]{6}$/.test(String(data.subtitleColor ?? ""))
+      ? String(data.subtitleColor).toLowerCase()
+      : "#ffffff",
     subtitleX: clamp(Number(data.subtitleX ?? 0.08), 0, 1 - subtitleW),
     subtitleY: clamp(Number(data.subtitleY ?? 0.74), 0, 1 - subtitleH),
     subtitleW,

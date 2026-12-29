@@ -105,6 +105,8 @@ async function writeAss(input: {
         canvasHeight,
         fontName: font.family,
         fontSize: input.settings.subtitleSize,
+        bold: input.settings.subtitleBold,
+        color: input.settings.subtitleColor,
         x: input.settings.subtitleX,
         y: input.settings.subtitleY,
         w: input.settings.subtitleW,

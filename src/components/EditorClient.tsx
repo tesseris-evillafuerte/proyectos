@@ -97,6 +97,24 @@ function parseTimeDraft(raw: string) {
   return Number.isFinite(value) ? value : null;
 }
 
+function ClipDownload({ clipId, title }: { clipId: string; title: string }) {
+  return (
+    <a
+      className="clip-download"
+      href={`/api/clips/${clipId}/media?download=1`}
+      aria-label={`Descargar ${title}`}
+      title="Descargar"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4L11 13.2V3zm-6 16h14v2H5v-2z"
+        />
+      </svg>
+    </a>
+  );
+}
+
 function CueText({
   value,
   onChange,
@@ -1112,15 +1130,17 @@ export function EditorClient({ projectId }: { projectId: string }) {
           {orderedClips.length === 0 ? <p className="muted">Todavía no hay clips en este proyecto.</p> : null}
           {orderedClips.map((clip) => (
             <div key={clip.id} className={`clip-pick${selectedClip?.id === clip.id ? " active" : ""}`}>
+              <div className="clip-title-row">
+                <button type="button" className="clip-choose" onClick={() => selectClip(clip)}>
+                  <strong>{clip.title}</strong>
+                </button>
+                {clip.status === "ready" ? <ClipDownload clipId={clip.id} title={clip.title} /> : null}
+              </div>
               <button type="button" className="clip-choose" onClick={() => selectClip(clip)}>
-                <strong>{clip.title}</strong>
                 <div className="muted">
                   {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} · {clipStatusLabel(clip.status)}
                 </div>
               </button>
-              {clip.status === "ready" ? (
-                <a className="btn secondary" href={`/api/clips/${clip.id}/media?download=1`}>Descargar</a>
-              ) : null}
               {clip.error ? <div className="error">{clip.error}</div> : null}
             </div>
           ))}
@@ -1287,6 +1307,8 @@ export function EditorClient({ projectId }: { projectId: string }) {
                 height: `${settings.subtitleH * 100}%`,
                 fontFamily: `"${font.family}", sans-serif`,
                 fontSize: `${previewFont}px`,
+                fontWeight: settings.subtitleBold ? 700 : 400,
+                color: settings.subtitleColor,
               }}
             >
               <span className="caption-text">{activeCue?.text || "Subtítulos"}</span>
@@ -1467,7 +1489,10 @@ export function EditorClient({ projectId }: { projectId: string }) {
                   {clips.map((clip) => (
                     <div className="clip-item" key={clip.id}>
                       <div>
-                        <strong>{clip.title}</strong>
+                        <div className="clip-title-row">
+                          <strong>{clip.title}</strong>
+                          {clip.status === "ready" ? <ClipDownload clipId={clip.id} title={clip.title} /> : null}
+                        </div>
                         <div className="muted">
                           {fmt(clip.start)}–{fmt(clip.end)} s {clip.burnSubtitles ? "· con subtítulos" : ""} ·{" "}
                           {clipStatusLabel(clip.status)}
@@ -1475,9 +1500,6 @@ export function EditorClient({ projectId }: { projectId: string }) {
                         {clip.status === "ready" ? <div className="muted">{clipLocationText(clip.title)}</div> : null}
                         {clip.error ? <div className="error">{clip.error}</div> : null}
                       </div>
-                      {clip.status === "ready" ? (
-                        <a className="btn secondary" href={`/api/clips/${clip.id}/media?download=1`}>Descargar</a>
-                      ) : null}
                     </div>
                   ))}
                 </>
@@ -1497,12 +1519,64 @@ export function EditorClient({ projectId }: { projectId: string }) {
             Fuente
             <select
               value={settings.subtitleFont}
-              onChange={(e) => patchSettings({ subtitleFont: e.target.value as EditorSettings["subtitleFont"] })}
+              onChange={(e) => {
+                const subtitleFont = e.target.value as EditorSettings["subtitleFont"];
+                patchSettings({ subtitleFont });
+                void saveLayout(parseEditorSettings({ ...currentSettings(), subtitleFont }));
+              }}
             >
               {SUBTITLE_FONTS.map((item) => (
                 <option key={item.id} value={item.id}>{item.label}</option>
               ))}
             </select>
+          </label>
+          <div className="subtitle-style">
+            <label className="field">
+              Tamaño
+              <input
+                type="range"
+                min={14}
+                max={96}
+                value={settings.subtitleSize}
+                onChange={(e) => patchSettings({ subtitleSize: Number(e.target.value) })}
+                onPointerUp={() => void saveLayout(currentSettings())}
+                onBlur={() => void saveLayout(currentSettings())}
+              />
+              <input
+                type="number"
+                min={14}
+                max={120}
+                aria-label="Tamaño de la fuente"
+                value={settings.subtitleSize}
+                onChange={(e) => patchSettings({ subtitleSize: Number(e.target.value) })}
+                onBlur={() => void saveLayout(currentSettings())}
+              />
+            </label>
+            <label className="field">
+              Color
+              <input
+                type="color"
+                aria-label="Color de la fuente"
+                value={settings.subtitleColor}
+                onChange={(e) => {
+                  const subtitleColor = e.target.value;
+                  patchSettings({ subtitleColor });
+                  void saveLayout(parseEditorSettings({ ...currentSettings(), subtitleColor }));
+                }}
+              />
+            </label>
+          </div>
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={settings.subtitleBold}
+              onChange={(e) => {
+                const subtitleBold = e.target.checked;
+                patchSettings({ subtitleBold });
+                void saveLayout(parseEditorSettings({ ...currentSettings(), subtitleBold }));
+              }}
+            />
+            Negrita
           </label>
           <p className="note">Cada subtítulo va en una sola línea: inicio, fin, texto e icono para quitar. La lista queda ordenada por el inicio. Puedes insertar uno nuevo arriba o entre dos líneas. Pulsa Guardar para que queden al recargar.</p>
           <div className="cue-list">

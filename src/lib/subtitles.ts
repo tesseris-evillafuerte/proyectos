@@ -101,6 +101,14 @@ function assText(text: string) {
   return text.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}").replace(/\n/g, "\\N");
 }
 
+function assColor(color: string) {
+  const hex = /^#[0-9a-fA-F]{6}$/.test(color) ? color.slice(1) : "ffffff";
+  const red = hex.slice(0, 2);
+  const green = hex.slice(2, 4);
+  const blue = hex.slice(4, 6);
+  return `&H00${blue}${green}${red}`.toUpperCase();
+}
+
 export function toAss(
   cues: Cue[],
   input: {
@@ -108,6 +116,8 @@ export function toAss(
     canvasHeight: number;
     fontName: string;
     fontSize: number;
+    bold?: boolean;
+    color?: string;
     x: number;
     y: number;
     w: number;
@@ -119,8 +129,11 @@ export function toAss(
   const height = Math.max(2, Math.round(input.canvasHeight));
   const marginL = Math.max(0, Math.round(input.x * width));
   const marginR = Math.max(0, Math.round((1 - input.x - input.w) * width));
-  const marginV = Math.max(0, Math.round((1 - input.y - input.h) * height));
+  const padTop = Math.max(4, Math.round(height * 0.012));
+  const marginV = Math.max(0, Math.round(input.y * height) + padTop);
   const fontSize = Math.max(12, Math.round(input.fontSize));
+  const bold = input.bold ? -1 : 0;
+  const color = assColor(input.color ?? "#ffffff");
   const events = cues
     .map((cue) => {
       const start = Math.max(0, cue.start - shift);
@@ -137,7 +150,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,${input.fontName},${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,${marginL},${marginR},${marginV},1
+Style: Default,${input.fontName},${fontSize},${color},&H000000FF,&H00000000,&H64000000,${bold},0,0,0,100,100,0,0,1,2,0,8,${marginL},${marginR},${marginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
