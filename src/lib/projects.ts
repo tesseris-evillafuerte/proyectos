@@ -50,6 +50,8 @@ export type ClipRow = {
   object_id: string | null;
   created_at: string;
   updated_at?: string;
+  export_parts_done?: number;
+  export_parts_total?: number;
 };
 
 export async function getOwnedProject(id: string, owner: string): Promise<ProjectRow | null> {
@@ -126,5 +128,7 @@ export function publicClip(row: ClipRow) {
     error: row.error,
     sizeBytes: row.size_bytes == null ? null : Number(row.size_bytes),
     createdAt: row.created_at,
+    exportPartsDone: Number(row.export_parts_done ?? 0),
+    exportPartsTotal: Number(row.export_parts_total ?? 0),
   };
 }

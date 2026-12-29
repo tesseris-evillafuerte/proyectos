@@ -1,6 +1,5 @@
 import { requireIdentity } from "../../../../../lib/auth";
 import { sql } from "../../../../../lib/db";
-import { startClipExport } from "../../../../../lib/export-clip";
 import { errorJson, json } from "../../../../../lib/http";
 import { newId } from "../../../../../lib/ids";
 import { MAX_CLIP_SEC } from "../../../../../lib/limits";
@@ -51,7 +50,6 @@ export async function POST(request: Request, ctx: Ctx) {
        values ($1, $2, $3, $4, $5, $6, $7, 'running', now())`,
       [clipId, id, identity.sub, title, start, clippedEnd, burn],
     );
-    startClipExport(clipId, identity.sub);
     const clips = await listClips(id, identity.sub);
     const clip = clips.find((c) => c.id === clipId);
     if (!clip) return errorJson("Empecé a exportar el clip, pero no pude leerlo.", 500);

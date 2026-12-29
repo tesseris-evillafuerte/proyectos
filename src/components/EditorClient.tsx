@@ -26,6 +26,8 @@ type Clip = {
   burnSubtitles: boolean;
   status: string;
   error: string | null;
+  exportPartsDone?: number;
+  exportPartsTotal?: number;
 };
 type Project = {
   id: string;
@@ -612,22 +614,55 @@ export function EditorClient({ projectId }: { projectId: string }) {
     );
   }
 
+  async function advanceClip(clipId: string) {
+    const response = await fetch(`/api/clips/${clipId}/export-step`, { method: "POST" });
+    const data = await readApiJson<{ error?: string; busy?: boolean; clip?: Clip }>(
+      response,
+      "No pude seguir exportando el clip. Voy a revisar el estado.",
+    );
+    if (!response.ok) throw new Error(data.error || "No pude seguir exportando el clip.");
+    return data;
+  }
+
+  function exportProgressText(clip: Clip | undefined, elapsed: number) {
+    const done = clip?.exportPartsDone ?? 0;
+    const total = clip?.exportPartsTotal ?? 0;
+    const part = total > 1 ? ` Parte ${Math.min(done + 1, total)} de ${total}.` : "";
+    return `Exportando el clip… ${elapsed} s.${part} Un clip largo con subtítulos puede tardar más de un minuto.`;
+  }
+
   async function waitForClip(clipId: string) {
     const started = Date.now();
     const limitMs = 12 * 60 * 1000;
     while (Date.now() - started < limitMs) {
       const elapsed = Math.max(1, Math.round((Date.now() - started) / 1000));
-      setClipNotice(
-        `Exportando el clip… ${elapsed} s. Un clip largo con subtítulos puede tardar más de un minuto.`,
-      );
-      const nextClips = await refreshClips();
-      const current = nextClips.find((clip) => clip.id === clipId);
+      let current: Clip | undefined;
+      try {
+        const step = await advanceClip(clipId);
+        current = step.clip;
+        if (current) {
+          setClips((clips) => {
+            const others = clips.filter((clip) => clip.id !== current!.id);
+            return [current!, ...others];
+          });
+        }
+        if (step.busy) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+      } catch {
+        const nextClips = await refreshClips();
+        current = nextClips.find((clip) => clip.id === clipId);
+      }
+      setClipNotice(exportProgressText(current, elapsed));
+      if (!current) {
+        const nextClips = await refreshClips();
+        current = nextClips.find((clip) => clip.id === clipId);
+      }
       if (!current) throw new Error("El clip no quedó en la lista. Inténtalo de nuevo.");
       if (current.status === "ready") return current;
       if (current.status === "error") {
         throw new Error(current.error || "No pude exportar el clip.");
       }
-      await new Promise((resolve) => setTimeout(resolve, 1500));
     }
     throw new Error("La exportación está tardando demasiado. Recarga la página para ver si el clip ya quedó listo.");
   }
@@ -652,7 +687,13 @@ export function EditorClient({ projectId }: { projectId: string }) {
           else if (failed) showClipResult("error", failed.error || "No pude exportar el clip.");
           return;
         }
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        for (const clip of running) {
+          try {
+            await advanceClip(clip.id);
+          } catch {
+            // Keep polling even if one step is cut; the next turn can resume.
+          }
+        }
       }
       showClipResult(
         "error",

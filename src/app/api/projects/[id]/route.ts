@@ -2,7 +2,7 @@ import { requireIdentity } from "../../../../lib/auth";
 import { sql } from "../../../../lib/db";
 import { errorJson, json } from "../../../../lib/http";
 import { parseEditorSettings } from "../../../../lib/editor-settings";
-import { recoverRunningClips } from "../../../../lib/export-clip";
+import { deleteClipExportParts, recoverRunningClips } from "../../../../lib/export-clip";
 import { MAX_CUE_CHARS, MAX_CUES } from "../../../../lib/limits";
 import { newId } from "../../../../lib/ids";
 import { deleteMediaObject } from "../../../../lib/media-store";
@@ -126,6 +126,7 @@ export async function DELETE(request: Request, ctx: Ctx) {
   if (project.overlay_object_id) await deleteMediaObject(project.overlay_object_id, identity.sub);
   for (const clip of clips) {
     if (clip.object_id) await deleteMediaObject(clip.object_id, identity.sub);
+    await deleteClipExportParts(clip.id, identity.sub);
   }
   await sql("delete from projects where id = $1 and owner = $2", [id, identity.sub]);
   return json({ ok: true });

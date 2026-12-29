@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, copyFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { even, evenOffset, fitVideoBox, type EditorSettings } from "./editor-settings";
@@ -235,4 +235,21 @@ export async function cutClip(input: {
   );
   const timeoutMs = Math.min(600_000, Math.max(240_000, Math.ceil(duration * 4_000)));
   await runCommand(bin, args, timeoutMs);
+}
+
+export async function concatClips(partPaths: string[], outputPath: string): Promise<void> {
+  if (partPaths.length === 0) throw new Error("No hay partes para unir el clip.");
+  if (partPaths.length === 1) {
+    await copyFile(partPaths[0], outputPath);
+    return;
+  }
+  const bin = await ffmpegPath();
+  const listPath = `${outputPath}.concat.txt`;
+  const body = partPaths.map((part) => `file '${part.replace(/'/g, "'\\''")}'`).join("\n");
+  await writeFile(listPath, body, "utf8");
+  await runCommand(
+    bin,
+    ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", "-movflags", "+faststart", outputPath],
+    120_000,
+  );
 }

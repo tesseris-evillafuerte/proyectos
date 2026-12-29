@@ -1,21 +1,21 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after } from "next/server";
 import { sql } from "./db";
 import { fontById, parseEditorSettings } from "./editor-settings";
-import { cutClip, probeMedia } from "./ffmpeg";
-import { readMediaObject, replaceMediaBytes } from "./media-store";
-import { getOwnedProject, listCues } from "./projects";
+import { concatClips, cutClip, probeMedia } from "./ffmpeg";
+import { newId } from "./ids";
+import { deleteMediaObject, readMediaObject, replaceMediaBytes } from "./media-store";
+import { getOwnedProject, listCues, type ClipRow } from "./projects";
 import { cuesForRange, toAss } from "./subtitles";
 
-const STALE_MS = 15 * 60 * 1000;
-const jobs = globalThis as unknown as { clipExportJobs?: Set<string> };
+const SEGMENT_SEC = 8;
+const SHORT_CLIP_SEC = 12;
 
-function activeJobs() {
-  jobs.clipExportJobs ??= new Set();
-  return jobs.clipExportJobs;
-}
+type ClipExportRow = ClipRow & {
+  export_lock?: string | null;
+  export_lock_until?: string | Date | null;
+};
 
 function exportErrorMessage(error: unknown) {
   const raw = error instanceof Error ? error.message : "No pude exportar el clip.";
@@ -28,164 +28,286 @@ function exportErrorMessage(error: unknown) {
     .slice(0, 280);
 }
 
-async function touchClip(clipId: string) {
-  await sql("update clips set updated_at = now() where id = $1 and status = 'running'", [clipId]).catch(
-    () => undefined,
-  );
+function segmentCount(start: number, end: number) {
+  const duration = Math.max(0.1, end - start);
+  if (duration <= SHORT_CLIP_SEC) return 1;
+  return Math.max(1, Math.ceil(duration / SEGMENT_SEC));
 }
 
-export async function runClipExport(clipId: string, owner: string) {
-  const rows = await sql<{
-    id: string;
-    project_id: string;
-    start_sec: number;
-    end_sec: number;
-    burn_subtitles: boolean;
-    status: string;
-  }>("select id, project_id, start_sec, end_sec, burn_subtitles, status from clips where id = $1 and owner = $2", [
-    clipId,
-    owner,
-  ]);
-  const clip = rows[0];
-  if (!clip || clip.status !== "running") return;
+function segmentRange(start: number, end: number, index: number, total: number) {
+  if (total <= 1) return { start, end };
+  const partStart = start + index * SEGMENT_SEC;
+  const partEnd = index === total - 1 ? end : Math.min(end, partStart + SEGMENT_SEC);
+  return { start: partStart, end: partEnd };
+}
 
-  const project = await getOwnedProject(clip.project_id, owner);
-  if (!project?.source_object_id) {
-    await sql("update clips set status = 'error', error = $1, updated_at = now() where id = $2", [
-      "No encontré el video de este proyecto.",
-      clipId,
-    ]);
-    return;
+async function sourceFile(objectId: string, owner: string) {
+  const dir = path.join(tmpdir(), "ve-src-cache");
+  await mkdir(dir, { recursive: true });
+  const filePath = path.join(dir, `${objectId}.bin`);
+  const bytes = await readMediaObject(objectId, owner);
+  try {
+    const info = await stat(filePath);
+    if (info.size === bytes.length) return filePath;
+  } catch {
+    // Cache miss: write the source again.
   }
+  await writeFile(filePath, bytes);
+  return filePath;
+}
+
+async function releaseLock(clipId: string, token: string) {
+  await sql(
+    "update clips set export_lock = null, export_lock_until = null, updated_at = now() where id = $1 and export_lock = $2",
+    [clipId, token],
+  ).catch(() => undefined);
+}
+
+async function claimClip(clipId: string, owner: string, token: string) {
+  const rows = await sql<ClipExportRow>(
+    `update clips
+     set export_lock = $1,
+         export_lock_until = now() + interval '55 seconds',
+         updated_at = now()
+     where id = $2 and owner = $3 and status = 'running'
+       and (export_lock_until is null or export_lock_until < now())
+     returning *`,
+    [token, clipId, owner],
+  );
+  return rows[0] ?? null;
+}
+
+async function writeAss(input: {
+  projectId: string;
+  assPath: string;
+  start: number;
+  end: number;
+  settings: ReturnType<typeof parseEditorSettings>;
+  sourceWidth: number;
+  sourceHeight: number;
+}) {
+  const cues = await listCues(input.projectId);
+  const ranged = cuesForRange(
+    cues.map((c) => ({ start: Number(c.start_sec), end: Number(c.end_sec), text: c.text })),
+    input.start,
+    input.end,
+  );
+  if (ranged.length === 0) return null;
+  const canvasWidth = input.settings.canvasWidth || input.sourceWidth;
+  const canvasHeight = input.settings.canvasHeight || input.sourceHeight;
+  const font = fontById(input.settings.subtitleFont);
+  await writeFile(
+    input.assPath,
+    toAss(
+      ranged,
+      {
+        canvasWidth,
+        canvasHeight,
+        fontName: font.family,
+        fontSize: input.settings.subtitleSize,
+        x: input.settings.subtitleX,
+        y: input.settings.subtitleY,
+        w: input.settings.subtitleW,
+        h: input.settings.subtitleH,
+      },
+      input.start,
+    ),
+    "utf8",
+  );
+  return input.assPath;
+}
+
+async function encodeRange(input: {
+  clip: ClipExportRow;
+  owner: string;
+  dir: string;
+  start: number;
+  end: number;
+  outputPath: string;
+}) {
+  const project = await getOwnedProject(input.clip.project_id, input.owner);
+  if (!project?.source_object_id) throw new Error("No encontré el video de este proyecto.");
+  const inputPath = await sourceFile(project.source_object_id, input.owner);
+  const settings = parseEditorSettings(project.editor_settings);
+  const probe = await probeMedia(inputPath);
+  const sourceWidth = probe.width || Number(project.width ?? 0) || 1280;
+  const sourceHeight = probe.height || Number(project.height ?? 0) || 720;
+  let overlayPath: string | null = null;
+  if (project.overlay_object_id) {
+    overlayPath = path.join(input.dir, "overlay.bin");
+    const overlay = await readMediaObject(project.overlay_object_id, input.owner);
+    await writeFile(overlayPath, overlay);
+  }
+  const subtitlePath = input.clip.burn_subtitles
+    ? await writeAss({
+        projectId: project.id,
+        assPath: path.join(input.dir, "clip.ass"),
+        start: input.start,
+        end: input.end,
+        settings,
+        sourceWidth,
+        sourceHeight,
+      })
+    : null;
+  await cutClip({
+    inputPath,
+    outputPath: input.outputPath,
+    start: input.start,
+    end: input.end,
+    subtitlePath,
+    settings,
+    sourceWidth,
+    sourceHeight,
+    overlayPath,
+    overlayKind: project.overlay_kind,
+  });
+}
+
+async function finishClip(clip: ClipExportRow, owner: string, output: Buffer) {
+  const objectId = await replaceMediaBytes({
+    owner,
+    projectId: clip.project_id,
+    kind: "clip",
+    mime: "video/mp4",
+    bytes: output,
+  });
+  await sql(
+    `update clips
+     set status = 'ready', mime = 'video/mp4', size_bytes = $1, object_id = $2, error = null,
+         export_lock = null, export_lock_until = null, updated_at = now()
+     where id = $3 and owner = $4 and status = 'running'`,
+    [output.length, objectId, clip.id, owner],
+  );
+  const parts = await sql<{ object_id: string }>("select object_id from clip_export_parts where clip_id = $1", [clip.id]);
+  await sql("delete from clip_export_parts where clip_id = $1", [clip.id]);
+  for (const part of parts) {
+    await deleteMediaObject(part.object_id, owner).catch(() => undefined);
+  }
+}
+
+export async function advanceClipExport(clipId: string, owner: string) {
+  const existing = await sql<ClipExportRow>("select * from clips where id = $1 and owner = $2", [clipId, owner]);
+  const current = existing[0];
+  if (!current) return { busy: false, clip: null };
+  if (current.status !== "running") return { busy: false, clip: current };
+
+  const token = newId();
+  const clip = await claimClip(clipId, owner, token);
+  if (!clip) return { busy: true, clip: current };
 
   const dir = await mkdtemp(path.join(tmpdir(), "ve-clip-"));
   const heartbeat = setInterval(() => {
-    void touchClip(clipId);
-  }, 15_000);
+    void sql(
+      `update clips
+       set export_lock_until = now() + interval '55 seconds', updated_at = now()
+       where id = $1 and export_lock = $2 and status = 'running'`,
+      [clipId, token],
+    ).catch(() => undefined);
+  }, 10_000);
+
   try {
-    await touchClip(clipId);
-    const inputPath = path.join(dir, "source.bin");
-    const outputPath = path.join(dir, "clip.mp4");
-    const assPath = path.join(dir, "clip.ass");
-    const overlayPath = path.join(dir, "overlay.bin");
-    const source = await readMediaObject(project.source_object_id, owner);
-    await writeFile(inputPath, source);
-    const settings = parseEditorSettings(project.editor_settings);
-    const probe = await probeMedia(inputPath);
-    const sourceWidth = probe.width || Number(project.width ?? 0) || 1280;
-    const sourceHeight = probe.height || Number(project.height ?? 0) || 720;
-    let overlayFile: string | null = null;
-    if (project.overlay_object_id) {
-      const overlay = await readMediaObject(project.overlay_object_id, owner);
-      await writeFile(overlayPath, overlay);
-      overlayFile = overlayPath;
-    }
     const start = Number(clip.start_sec);
     const end = Number(clip.end_sec);
-    let subtitlePath: string | null = null;
-    if (clip.burn_subtitles) {
-      const cues = await listCues(project.id);
-      const ranged = cuesForRange(
-        cues.map((c) => ({ start: Number(c.start_sec), end: Number(c.end_sec), text: c.text })),
-        start,
-        end,
+    const total = segmentCount(start, end);
+    if (Number(clip.export_parts_total) !== total) {
+      await sql("update clips set export_parts_total = $1, updated_at = now() where id = $2", [total, clipId]);
+    }
+
+    if (total === 1) {
+      const outputPath = path.join(dir, "clip.mp4");
+      await encodeRange({ clip, owner, dir, start, end, outputPath });
+      await finishClip(clip, owner, await readFile(outputPath));
+    } else {
+      const parts = await sql<{ idx: number }>(
+        "select idx from clip_export_parts where clip_id = $1 order by idx asc",
+        [clipId],
       );
-      if (ranged.length > 0) {
-        const canvasWidth = settings.canvasWidth || sourceWidth;
-        const canvasHeight = settings.canvasHeight || sourceHeight;
-        const font = fontById(settings.subtitleFont);
-        await writeFile(
-          assPath,
-          toAss(
-            ranged,
-            {
-              canvasWidth,
-              canvasHeight,
-              fontName: font.family,
-              fontSize: settings.subtitleSize,
-              x: settings.subtitleX,
-              y: settings.subtitleY,
-              w: settings.subtitleW,
-              h: settings.subtitleH,
-            },
-            start,
-          ),
-          "utf8",
+      const done = new Set(parts.map((part) => Number(part.idx)));
+      let next = 0;
+      while (done.has(next) && next < total) next += 1;
+
+      if (next < total) {
+        const range = segmentRange(start, end, next, total);
+        const outputPath = path.join(dir, `part-${next}.mp4`);
+        await encodeRange({ clip, owner, dir, start: range.start, end: range.end, outputPath });
+        const objectId = await replaceMediaBytes({
+          owner,
+          projectId: clip.project_id,
+          kind: "clip-part",
+          mime: "video/mp4",
+          bytes: await readFile(outputPath),
+        });
+        await sql(
+          `insert into clip_export_parts (clip_id, idx, object_id, start_sec, end_sec)
+           values ($1, $2, $3, $4, $5)
+           on conflict (clip_id, idx) do nothing`,
+          [clipId, next, objectId, range.start, range.end],
         );
-        subtitlePath = assPath;
+        await sql(
+          "update clips set export_parts_done = $1, export_parts_total = $2, updated_at = now() where id = $3",
+          [next + 1, total, clipId],
+        );
+      } else {
+        const stored = await sql<{ idx: number; object_id: string }>(
+          "select idx, object_id from clip_export_parts where clip_id = $1 order by idx asc",
+          [clipId],
+        );
+        const partPaths: string[] = [];
+        for (const part of stored) {
+          const partPath = path.join(dir, `part-${part.idx}.mp4`);
+          await writeFile(partPath, await readMediaObject(part.object_id, owner));
+          partPaths.push(partPath);
+        }
+        const outputPath = path.join(dir, "clip.mp4");
+        await concatClips(partPaths, outputPath);
+        await finishClip(clip, owner, await readFile(outputPath));
       }
     }
-    await cutClip({
-      inputPath,
-      outputPath,
-      start,
-      end,
-      subtitlePath,
-      settings,
-      sourceWidth,
-      sourceHeight,
-      overlayPath: overlayFile,
-      overlayKind: project.overlay_kind,
-    });
-    const output = await readFile(outputPath);
-    const objectId = await replaceMediaBytes({
-      owner,
-      projectId: project.id,
-      kind: "clip",
-      mime: "video/mp4",
-      bytes: output,
-    });
-    await sql(
-      `update clips set status = 'ready', mime = 'video/mp4', size_bytes = $1, object_id = $2, error = null, updated_at = now()
-       where id = $3 and owner = $4 and status = 'running'`,
-      [output.length, objectId, clipId, owner],
-    );
   } catch (error) {
     const message = exportErrorMessage(error);
-    await sql("update clips set status = 'error', error = $1, updated_at = now() where id = $2 and status = 'running'", [
-      message.slice(0, 500),
-      clipId,
-    ]).catch(() => undefined);
+    await sql(
+      `update clips
+       set status = 'error', error = $1, export_lock = null, export_lock_until = null, updated_at = now()
+       where id = $2 and status = 'running'`,
+      [message.slice(0, 500) || "No pude exportar el clip.", clipId],
+    ).catch(() => undefined);
   } finally {
     clearInterval(heartbeat);
+    await releaseLock(clipId, token);
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
-}
 
-export function startClipExport(clipId: string, owner: string) {
-  const running = activeJobs();
-  if (running.has(clipId)) return;
-  running.add(clipId);
-  const task = () =>
-    runClipExport(clipId, owner).finally(() => {
-      running.delete(clipId);
-    });
-  try {
-    after(task);
-  } catch {
-    void task();
-  }
+  const fresh = await sql<ClipExportRow>("select * from clips where id = $1 and owner = $2", [clipId, owner]);
+  return { busy: false, clip: fresh[0] ?? null };
 }
 
 export async function recoverRunningClips(projectId: string, owner: string) {
   await sql(
     `update clips
+     set export_lock = null, export_lock_until = null
+     where project_id = $1 and owner = $2 and status = 'running'
+       and export_lock_until is not null and export_lock_until < now()`,
+    [projectId, owner],
+  ).catch(() => undefined);
+
+  await sql(
+    `update clips
      set status = 'error',
          error = 'La exportación se interrumpió. Vuelve a exportar el clip.',
+         export_lock = null,
+         export_lock_until = null,
          updated_at = now()
      where project_id = $1 and owner = $2 and status = 'running'
        and coalesce(updated_at, created_at) < now() - interval '15 minutes'`,
     [projectId, owner],
   ).catch(() => undefined);
+}
 
-  const running = await sql<{ id: string; updated_at: string | Date; created_at: string | Date }>(
-    "select id, updated_at, created_at from clips where project_id = $1 and owner = $2 and status = 'running'",
-    [projectId, owner],
-  );
-  const now = Date.now();
-  for (const clip of running) {
-    const stamp = new Date(clip.updated_at || clip.created_at).getTime();
-    if (Number.isFinite(stamp) && now - stamp > STALE_MS) continue;
-    startClipExport(clip.id, owner);
+export async function deleteClipExportParts(clipId: string, owner: string) {
+  const parts = await sql<{ object_id: string }>("select object_id from clip_export_parts where clip_id = $1", [clipId]);
+  await sql("delete from clip_export_parts where clip_id = $1", [clipId]).catch(() => undefined);
+  for (const part of parts) {
+    await deleteMediaObject(part.object_id, owner).catch(() => undefined);
   }
 }
+
